@@ -5,11 +5,15 @@ import { nedarimEnabled } from "../lib/nedarim"
 import NedarimPaymentsService from "../modules/nedarim-payments/service"
 
 export default async function completeNedarimOrders(container: MedusaContainer) {
+  await completePending(container)
+}
+
+export async function completePending(container: MedusaContainer, attemptId?: string) {
   if (!nedarimEnabled()) return
   const ledger: NedarimPaymentsService = container.resolve("nedarimPayments")
   const logger = container.resolve("logger")
   const attempts = await ledger.listNedarimAttempts(
-    { paid_at: { $ne: null }, processed_at: null, canceled_at: null },
+    { ...(attemptId ? { id: attemptId } : {}), paid_at: { $ne: null }, processed_at: null, canceled_at: null },
     { take: 50, order: { updated_at: "ASC" } },
   )
   for (const attempt of attempts) {
@@ -31,4 +35,4 @@ export default async function completeNedarimOrders(container: MedusaContainer) 
   }
 }
 
-export const config = { name: "nedarim-complete-orders", schedule: "* * * * *" }
+export const config = { name: "nedarim-complete-orders", schedule: "*/15 * * * *" }

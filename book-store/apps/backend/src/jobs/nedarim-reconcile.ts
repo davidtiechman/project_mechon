@@ -44,4 +44,4 @@ export default async function reconcileNedarim(container: MedusaContainer) {
   }
 }
 
-export const config = { name: "nedarim-reconcile", schedule: "*/10 * * * *" }
+export const config = { name: "nedarim-reconcile", schedule: "0 * * * *" }

@@ -39,9 +39,10 @@ export default class NedarimPaymentsService extends MedusaService({ NedarimAttem
       .where({ id, payment_id: null, deleted_at: null })
       .update({ payment_id: paymentId, payment_method: method, paid_at: new Date(), updated_at: new Date(),
         first_installment_minor: split?.first_minor ?? null, next_installment_minor: split?.next_minor ?? null }).returning("id")
-    if (rows.length) return
+    if (rows.length) return true
     const attempt = await this.retrieveNedarimAttempt(id)
     if (attempt.payment_id !== paymentId) throw new Error("Conflicting Nedarim payment")
+    return false
   }
 
   @InjectManager()

@@ -2,7 +2,7 @@ import { checkNedarimTransaction, InstallmentSplit, NedarimAttempt, retrieveNeda
 
 export type NedarimVerdict = "paid" | "not_paid" | "unknown"
 
-type Ledger = { recordPayment(id: string, paymentId: string, method: string, split?: InstallmentSplit | null): Promise<void> }
+type Ledger = { recordPayment(id: string, paymentId: string, method: string, split?: InstallmentSplit | null): Promise<boolean | void> }
 type Logger = { error(message: string): void; warn?(message: string): void }
 
 // Browsers poll every few seconds. Ask Nedarim about one attempt at most once per
