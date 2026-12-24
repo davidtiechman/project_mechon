@@ -1,6 +1,5 @@
 import { sdk } from "@lib/config"
 import { HttpTypes } from "@medusajs/types"
-import { getCacheOptions } from "./cookies"
 
 export type YearCycleMenuProduct = {
   id: string
@@ -21,8 +20,7 @@ export const listCategories = async (query?: Record<string, unknown>) => {
   const next = isDevelopment
     ? undefined
     : {
-        ...(await getCacheOptions("categories")),
-        revalidate: 60,
+        tags: ["categories"], revalidate: 3600,
       }
 
   const limit = query?.limit || 100
@@ -50,7 +48,7 @@ export const getCategoryByHandle = async (categoryHandle: string[]) => {
   const isDevelopment = process.env.NODE_ENV === "development"
   const next = isDevelopment
     ? undefined
-    : { ...(await getCacheOptions("categories")), revalidate: 60 }
+    : { tags: ["categories"], revalidate: 3600 }
 
   return sdk.client
     .fetch<HttpTypes.StoreProductCategoryListResponse>(

@@ -5,7 +5,7 @@ import { OptionValueIds } from "@lib/util/product-option-filters"
 import { sortProducts } from "@lib/util/sort-products"
 import { HttpTypes } from "@medusajs/types"
 import { SortOptions } from "@modules/store/components/refinement-list/sort-products"
-import { getAuthHeaders, getCacheOptions } from "./cookies"
+import { getAuthHeaders } from "./cookies"
 import { getRegion, retrieveRegion } from "./regions"
 import {
   PRODUCTS_PER_PAGE,
@@ -64,12 +64,12 @@ export const listProducts = async ({
   // Admin. Bypass Next's persistent data cache in development so deleted or
   // edited products are reflected immediately in the storefront.
   const isDevelopment = process.env.NODE_ENV === "development"
-  const next = isDevelopment
-    ? undefined
-    : {
-        ...(await getCacheOptions("products")),
-        revalidate: 60,
-      }
+  const personal = "authorization" in headers || Boolean(queryParams && "cart_id" in queryParams)
+  const cacheable = !isDevelopment && !personal
+  const tags = ["products"]
+  const handle = queryParams?.handle
+  if (typeof handle === "string" && handle.length <= 240) tags.push("product-" + handle)
+  const next = cacheable ? { tags, revalidate: 3600 } : undefined
 
   return sdk.client
     .fetch<{ products: HttpTypes.StoreProduct[]; count: number }>(
@@ -86,7 +86,7 @@ export const listProducts = async ({
         },
         headers,
         next,
-        cache: isDevelopment ? "no-store" : "force-cache",
+        cache: cacheable ? "force-cache" : "no-store",
       }
     )
     .then(({ products, count }) => {

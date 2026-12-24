@@ -9,7 +9,7 @@ async function getContent<T>(path: string): Promise<T | null> {
   try {
     const response = await fetch(`${backendUrl}/store/site-content${path}`, {
       headers: publishableKey ? { "x-publishable-api-key": publishableKey } : undefined,
-      next: { revalidate: 60, tags: ["site-content"] },
+      next: { revalidate: 3600, tags: ["site-content"] },
     })
     if (!response.ok) return null
     return response.json()
@@ -41,7 +41,8 @@ export async function getActiveCatalog(): Promise<ActiveCatalog | null> {
             headers: publishableKey
               ? { "x-publishable-api-key": publishableKey }
               : undefined,
-            cache: "no-store",
+            cache: "force-cache",
+            next: { revalidate: 3600, tags: ["catalog"] },
           })
       )
       if (!response.ok) return null

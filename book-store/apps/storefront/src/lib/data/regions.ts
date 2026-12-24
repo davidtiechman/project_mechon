@@ -2,14 +2,13 @@
 
 import { sdk } from "@lib/config"
 import { HttpTypes } from "@medusajs/types"
-import { getCacheOptions } from "./cookies"
 
 export const listRegions = async () => {
   const isDevelopment = process.env.NODE_ENV === "development"
   const next = isDevelopment
     ? undefined
     : {
-        ...(await getCacheOptions("regions")),
+        tags: ["regions"], revalidate: 3600,
       }
 
   return await sdk.client
@@ -26,7 +25,7 @@ export const retrieveRegion = async (id: string) => {
   const next = isDevelopment
     ? undefined
     : {
-        ...(await getCacheOptions(["regions", id].join("-"))),
+        tags: ["regions"], revalidate: 3600,
       }
 
   return await sdk.client
@@ -38,13 +37,8 @@ export const retrieveRegion = async (id: string) => {
     .then(({ region }) => region)
 }
 
-const regionMap = new Map<string, HttpTypes.StoreRegion>()
-
 export const getRegion = async (countryCode: string) => {
-  if (regionMap.has(countryCode)) {
-    return regionMap.get(countryCode)
-  }
-
+  const regionMap = new Map<string, HttpTypes.StoreRegion>()
   const regions = await listRegions()
 
   if (!regions) {

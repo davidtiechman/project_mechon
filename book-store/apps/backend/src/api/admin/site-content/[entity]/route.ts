@@ -1,3 +1,4 @@
+import { refreshStorefront } from "../../../../lib/revalidate-storefront"
 import { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { SITE_CONTENT_MODULE } from "../../../../modules/site-content"
 import { contentEntities, listConfig, resolveContentEntity, sanitizeContentPayload } from "../../../site-content/utils"
@@ -16,5 +17,6 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   const payload = sanitizeContentPayload(entity, req.body)
   if (payload.status === "published" && !payload.published_at) payload.published_at = new Date()
   const item = await service[contentEntities[entity].create](payload)
+  await refreshStorefront()
   res.status(201).json({ item })
 }
