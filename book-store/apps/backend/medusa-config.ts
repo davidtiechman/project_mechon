@@ -38,6 +38,7 @@ if (s3FileProviderEnabled) {
 module.exports = defineConfig({
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,
+    databaseDriverOptions: { pool: { min: 0, idleTimeoutMillis: 30_000 } },
     redisUrl: process.env.REDIS_URL,
     workerMode: (process.env.MEDUSA_WORKER_MODE || "shared") as
       | "shared"
