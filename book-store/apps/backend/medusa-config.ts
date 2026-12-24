@@ -63,6 +63,7 @@ module.exports = defineConfig({
   },
   modules: [
     { resolve: "./src/modules/nedarim-payments" },
+    { resolve: "./src/modules/workflow-maintenance" },
     ...(nedarimEnabled() ? [{
       resolve: "@medusajs/medusa/payment",
       dependencies: ["nedarimPayments"],
