@@ -1,3 +1,4 @@
+import { noteAttemptCreated } from "../../lib/nedarim-activity"
 import { randomUUID } from "node:crypto"
 import { AbstractPaymentProvider, MedusaError, PaymentSessionStatus } from "@medusajs/framework/utils"
 import type {
@@ -33,6 +34,7 @@ export default class NedarimPaymentProvider extends AbstractPaymentProvider {
       id: `ndp_${randomUUID().replaceAll("-", "")}`, session_id: sessionId,
       amount_minor: minorAmount(input.amount), currency_code: input.currency_code.toLowerCase(),
     })
+    noteAttemptCreated()
     return { id: attempt.id, data: { attempt_id: attempt.id }, status: PaymentSessionStatus.PENDING }
   }
 

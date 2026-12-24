@@ -1,3 +1,4 @@
+import { Modules } from "@medusajs/framework/utils"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { nedarimConfig, parseNedarimCallback, validateNedarimPayment, verifyNedarimSignature } from "../../../../../lib/nedarim"
 import NedarimPaymentsService from "../../../../../modules/nedarim-payments/service"
@@ -38,7 +39,15 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   }
   // Commit the fact BEFORE acknowledging. A background job retries order completion after crashes.
   // The unique payment_id constraint and compare-and-set make duplicate callbacks idempotent.
-  await ledger.recordPayment(attempt.id, payment.paymentId, payment.method, payment.split)
+  const recorded = await ledger.recordPayment(attempt.id, payment.paymentId, payment.method, payment.split)
+  if (recorded && !attempt.canceled_at) {
+    // Payment is durable. A failed dispatch is covered by the scheduled retry.
+    try {
+      await req.scope.resolve(Modules.EVENT_BUS).emit({ name: "nedarim.paid", data: { id: attempt.id } })
+    } catch {
+      logger.error("[nedarim] Immediate dispatch failed; scheduled retry pending")
+    }
+  }
   if (attempt.canceled_at) logger.error(`[nedarim] Received payment for replaced attempt ${attempt.id}; manual reconciliation required`)
   return res.json({ received: true })
 }

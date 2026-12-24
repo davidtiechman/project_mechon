@@ -37,7 +37,9 @@ const nextConfig = {
     },
   },
   images: {
-    unoptimized: true,
+    minimumCacheTTL: 3600,
+    deviceSizes: [640, 750, 828, 1080, 1200, 1344, 1920, 2048, 3840],
+    imageSizes: [16, 32, 48, 64, 96, 128, 192, 256, 320, 384, 448, 512],
     remotePatterns: [
       {
         protocol: "http",

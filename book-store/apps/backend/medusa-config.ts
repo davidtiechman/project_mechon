@@ -38,6 +38,7 @@ if (s3FileProviderEnabled) {
 module.exports = defineConfig({
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,
+    databaseDriverOptions: { pool: { min: 0, idleTimeoutMillis: 30_000 } },
     redisUrl: process.env.REDIS_URL,
     workerMode: (process.env.MEDUSA_WORKER_MODE || "shared") as
       | "shared"
@@ -62,6 +63,7 @@ module.exports = defineConfig({
   },
   modules: [
     { resolve: "./src/modules/nedarim-payments" },
+    { resolve: "./src/modules/workflow-maintenance" },
     ...(nedarimEnabled() ? [{
       resolve: "@medusajs/medusa/payment",
       dependencies: ["nedarimPayments"],
@@ -143,6 +145,8 @@ module.exports = defineConfig({
                   // Supabase Storage uses bucket policies and does not support
                   // per-object S3 ACL headers such as `public-read`.
                   acl: false,
+                  // Server uploads use unique ULID keys, including replacement covers.
+                  cache_control: "public, max-age=31536000, immutable",
                   additional_client_config: { forcePathStyle: true },
                 },
               },

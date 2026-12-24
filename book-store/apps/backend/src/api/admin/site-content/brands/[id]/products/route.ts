@@ -1,3 +1,4 @@
+import { refreshStorefront } from "../../../../../../lib/revalidate-storefront"
 import { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import { SITE_CONTENT_MODULE } from "../../../../../../modules/site-content"
@@ -23,5 +24,6 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   const added = productIds.filter((id: string) => !currentIds.includes(id))
   if (removed.length) await remoteLink.dismiss(removed.map((id) => definition(req.params.id, id)))
   if (added.length) await remoteLink.create(added.map((id: string) => definition(req.params.id, id)))
+  await refreshStorefront(["site-content", "products"])
   res.json({ product_ids: productIds })
 }

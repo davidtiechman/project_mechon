@@ -1,8 +1,10 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { nedarimConfig, nedarimEnabled, validateNedarimHistoryPayment } from "../lib/nedarim"
-import NedarimPaymentsService from "../modules/nedarim-payments/service"
+import { nedarimConfig, nedarimEnabled, validateNedarimHistoryPayment } from "./nedarim"
+import { shouldReconcile } from "./nedarim-activity"
+import type NedarimPaymentsService from "../modules/nedarim-payments/service"
 
-export default async function reconcileNedarim(container: MedusaContainer) {
+export default async function reconcileNedarim(container: MedusaContainer, now = new Date()) {
+  if (!shouldReconcile(now)) return
   if (!nedarimEnabled() || !process.env.NEDARIM_API_PASSWORD) return
   const ledger: NedarimPaymentsService = container.resolve("nedarimPayments")
   const logger = container.resolve("logger")
@@ -43,5 +45,3 @@ export default async function reconcileNedarim(container: MedusaContainer) {
     logger.error("[nedarim] History reconciliation failed; check API credentials, permissions and provider availability")
   }
 }
-
-export const config = { name: "nedarim-reconcile", schedule: "*/10 * * * *" }

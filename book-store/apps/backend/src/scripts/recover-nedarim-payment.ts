@@ -1,7 +1,7 @@
 import type { ExecArgs } from "@medusajs/framework/types"
 import { nedarimConfig, retrieveNedarimHistoryPayment } from "../lib/nedarim"
 import NedarimPaymentsService from "../modules/nedarim-payments/service"
-import completeNedarimOrders from "../jobs/nedarim-complete-orders"
+import { completePending } from "../lib/nedarim-complete-orders"
 
 // Server-side recovery only: medusa exec ./src/scripts/recover-nedarim-payment.ts ATTEMPT_ID PAYMENT_ID
 // Never records a payment from browser data, email content or a supplied JSON file.
@@ -22,7 +22,7 @@ export default async function recoverNedarimPayment({ container, args }: ExecArg
     const payment = await retrieveNedarimHistoryPayment(attempt, paymentId)
     await ledger.recordPayment(attempt.id, payment.paymentId, payment.method, payment.split)
   }
-  await completeNedarimOrders(container)
+  await completePending(container, attempt.id)
   const completed = await ledger.retrieveNedarimAttempt(attempt.id)
   if (!completed.processed_at) throw new Error("Payment verified and saved; order completion is pending and will retry automatically")
   container.resolve("logger").info(`[nedarim] Verified existing payment ${paymentId} and completed the order for ${attempt.id}; no new charge was created`)

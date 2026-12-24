@@ -1,13 +1,24 @@
+import { container } from "@medusajs/framework"
 import { Context, InferTypeOf } from "@medusajs/framework/types"
 import { EntityManager } from "@medusajs/framework/mikro-orm/knex"
 import { InjectManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import { NedarimAttemptModel } from "./models/nedarim-attempt"
 import { NedarimSync } from "./models/nedarim-sync"
+import { pendingCompletion } from "../../lib/nedarim-activity"
 import type { InstallmentSplit } from "../../lib/nedarim"
 
 export type Attempt = InferTypeOf<typeof NedarimAttemptModel>
 
 export default class NedarimPaymentsService extends MedusaService({ NedarimAttempt: NedarimAttemptModel, NedarimSync }) {
+  private stopClock?: () => void
+  __hooks = {
+    onApplicationStart: async () => {
+      const { startPaymentClock } = require("../../lib/nedarim-scheduler") as typeof import("../../lib/nedarim-scheduler.js")
+      this.stopClock = await startPaymentClock(container)
+    },
+    onApplicationShutdown: async () => { this.stopClock?.() },
+  }
+
   // Database compare-and-set operations also protect against concurrent webhooks/replicas.
   @InjectManager()
   async claimCreation(id: string, cartId: string, installments = 1, @MedusaContext() context: Context<EntityManager> = {}) {
@@ -29,6 +40,7 @@ export default class NedarimPaymentsService extends MedusaService({ NedarimAttem
 
   @InjectManager()
   async deferCompletion(id: string, @MedusaContext() context: Context<EntityManager> = {}) {
+    pendingCompletion.add(id)
     await context.manager!.getKnex()("nedarim_attempt").where({ id, processed_at: null, deleted_at: null })
       .update({ updated_at: new Date() })
   }
@@ -38,10 +50,15 @@ export default class NedarimPaymentsService extends MedusaService({ NedarimAttem
     const rows = await context.manager!.getKnex()("nedarim_attempt")
       .where({ id, payment_id: null, deleted_at: null })
       .update({ payment_id: paymentId, payment_method: method, paid_at: new Date(), updated_at: new Date(),
-        first_installment_minor: split?.first_minor ?? null, next_installment_minor: split?.next_minor ?? null }).returning("id")
-    if (rows.length) return
+        first_installment_minor: split?.first_minor ?? null, next_installment_minor: split?.next_minor ?? null }).returning(["id", "canceled_at", "processed_at"])
+    if (rows.length) {
+      if (!rows[0].canceled_at && !rows[0].processed_at) pendingCompletion.add(id)
+      return true
+    }
     const attempt = await this.retrieveNedarimAttempt(id)
     if (attempt.payment_id !== paymentId) throw new Error("Conflicting Nedarim payment")
+    if (!attempt.canceled_at && !attempt.processed_at) pendingCompletion.add(id)
+    return false
   }
 
   @InjectManager()

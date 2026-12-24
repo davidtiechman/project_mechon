@@ -20,6 +20,7 @@ const Thumbnail: React.FC<ThumbnailProps> = ({
   thumbnail,
   images,
   size = "small",
+  isFeatured,
   className,
   imageFit = "contain",
   alt = "",
@@ -46,6 +47,7 @@ const Thumbnail: React.FC<ThumbnailProps> = ({
       <ImageOrPlaceholder
         image={initialImage}
         size={size}
+        isFeatured={isFeatured}
         imageFit={imageFit}
         alt={alt}
       />
@@ -56,9 +58,10 @@ const Thumbnail: React.FC<ThumbnailProps> = ({
 const ImageOrPlaceholder = ({
   image,
   size,
+  isFeatured,
   imageFit,
   alt,
-}: Pick<ThumbnailProps, "size" | "imageFit" | "alt"> & { image?: string }) => {
+}: Pick<ThumbnailProps, "size" | "imageFit" | "alt" | "isFeatured"> & { image?: string }) => {
   return image ? (
     <Image
       src={image}
@@ -70,8 +73,16 @@ const ImageOrPlaceholder = ({
           : "object-contain",
       )}
       draggable={false}
-      quality={50}
-      sizes="(max-width: 576px) 280px, (max-width: 768px) 360px, (max-width: 992px) 480px, 800px"
+      quality={85}
+      sizes={
+        size === "small" ? "180px" :
+        size === "medium" ? "290px" :
+        size === "large" ? "440px" :
+        size === "square" ? "96px" :
+        isFeatured
+          ? "(min-width: 1440px) 444px, (min-width: 1024px) calc((100vw - 112px) / 3), (min-width: 512px) calc(50vw - 34px), calc(50vw - 26px)"
+          : "(min-width: 1440px) 256px, (min-width: 1280px) calc(25vw - 104px), (min-width: 1024px) calc((100vw - 384px) / 3), (min-width: 512px) calc(50vw - 34px), calc(50vw - 26px)"
+      }
       fill
     />
   ) : (

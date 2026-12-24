@@ -1,7 +1,6 @@
 "use server"
 
 import { sdk } from "@lib/config"
-import { getCacheOptions } from "./cookies"
 
 export type Locale = {
   code: string
@@ -14,7 +13,7 @@ export type Locale = {
  */
 export const listLocales = async (): Promise<Locale[] | null> => {
   const next = {
-    ...(await getCacheOptions("locales")),
+    tags: ["locales"], revalidate: 3600,
   }
 
   return sdk.client

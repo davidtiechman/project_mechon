@@ -11,7 +11,7 @@ const regionMapCache = {
   regionMapUpdated: Date.now(),
 }
 
-async function getRegionMap(cacheId: string) {
+async function getRegionMap() {
   const { regionMap, regionMapUpdated } = regionMapCache
 
   if (!BACKEND_URL) {
@@ -32,7 +32,7 @@ async function getRegionMap(cacheId: string) {
       },
       next: {
         revalidate: 3600,
-        tags: [`regions-${cacheId}`],
+        tags: ["regions"],
       },
       cache: "force-cache",
     })
@@ -104,14 +104,20 @@ async function getCountryCode(
  * Middleware to handle region selection and onboarding status.
  */
 export async function middleware(request: NextRequest) {
-  if (request.nextUrl.pathname.includes(".")) {
+  // Reject scanner paths before region lookup, including country-prefixed URLs.
+  const path = request.nextUrl.pathname
+  if (/^\/(?:[a-z]{2}\/)?(?:wp-admin|wp-login\.php|wp-content|wp-includes|xmlrpc\.php|\.env(?:\.[\w-]+)*|\.git|phpmyadmin)(?:\/|$)/i.test(path)) {
+    return new NextResponse(null, { status: 404 })
+  }
+
+  if (path.includes(".")) {
     return NextResponse.next()
   }
 
   const cacheIdCookie = request.cookies.get("_medusa_cache_id")
   const cacheId = cacheIdCookie?.value || crypto.randomUUID()
 
-  const regionMap = await getRegionMap(cacheId)
+  const regionMap = await getRegionMap()
   const countryCode = await getCountryCode(request, regionMap)
 
   // if the country code is available, use it, otherwise use the default region

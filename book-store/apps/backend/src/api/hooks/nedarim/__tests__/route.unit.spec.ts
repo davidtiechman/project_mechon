@@ -15,7 +15,7 @@ describe("Nedarim callback endpoint", () => {
       ? `{"TransactionId":"900",${JSON.stringify({ ...data, TransactionId: data.ID }).slice(1)}`
       : JSON.stringify(data))
     const ts = Math.floor(Date.now() / 1000).toString()
-    const ledger = { retrieveNedarimAttempt: jest.fn().mockResolvedValue(attempt), recordPayment: jest.fn().mockResolvedValue(undefined) }
+    const ledger = { emit: jest.fn(), retrieveNedarimAttempt: jest.fn().mockResolvedValue(attempt), recordPayment: jest.fn().mockResolvedValue(undefined) }
     const logger = { warn: jest.fn(), error: jest.fn(), info: jest.fn() }
     const req = { rawBody, body: { ...data, Amount: "forged parsed body" }, ip: "18.196.146.117",
       headers: signed ? { "x-nedarim-timestamp": ts, "x-nedarim-signature": `v1=${createHmac("sha256", secret).update(ts + ".").update(rawBody).digest("hex")}` } : {},
@@ -24,6 +24,16 @@ describe("Nedarim callback endpoint", () => {
     return { req, res, ledger }
   }
 
+  it("dispatches only newly recorded payments and acknowledges even if dispatch fails", async () => {
+    const { req, res, ledger } = request()
+    ledger.recordPayment.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    ledger.emit.mockRejectedValueOnce(new Error("offline"))
+    await POST(req as any, res as any)
+    await POST(req as any, res as any)
+    expect(ledger.emit).toHaveBeenCalledTimes(1)
+    expect(ledger.emit).toHaveBeenCalledWith({ name: "nedarim.paid", data: { id: attempt.id } })
+    expect(res.json).toHaveBeenCalledTimes(2)
+  })
   it("rejects unsigned browser requests before even looking up the payment attempt", async () => {
     const { req, res, ledger } = request({}, false)
     await POST(req as any, res as any)
