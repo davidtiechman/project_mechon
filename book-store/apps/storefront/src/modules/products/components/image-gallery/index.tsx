@@ -71,12 +71,12 @@ const ImageGallery = ({
           <Image
             src={activeUrl}
             priority
+            quality={85}
             className="absolute inset-0 rounded-rounded"
             alt={`${productTitle}, תמונה ${imageUrls.indexOf(activeUrl) + 1}`}
             fill
-            unoptimized
             draggable={false}
-            sizes="(max-width: 576px) 280px, (max-width: 768px) 360px, (max-width: 992px) 480px, 800px"
+            sizes="(min-width: 1440px) 1328px, (min-width: 1024px) calc(200vw - 1552px), (min-width: 512px) calc(100vw - 48px), calc(100vw - 32px)"
             style={{
               objectFit: "contain",
               transform: "scale(var(--product-image-zoom, 1))",
