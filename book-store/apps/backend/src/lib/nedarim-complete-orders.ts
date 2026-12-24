@@ -7,7 +7,7 @@ import type NedarimPaymentsService from "../modules/nedarim-payments/service"
 
 const batchSize = 50
 let scanRequired = false
-const running = new Set<string>()
+const running = new Map<string, Promise<void>>()
 
 export default async function completeNedarimOrders(container: MedusaContainer) {
   if (!scanRequired && !pendingCompletion.size) return
@@ -33,8 +33,22 @@ export async function completePending(container: MedusaContainer, attemptId?: st
   }
   for (const attempt of attempts) pendingCompletion.add(attempt.id)
   for (const attempt of attempts) {
-    if (running.has(attempt.id) || !pendingCompletion.has(attempt.id)) continue
-    running.add(attempt.id)
+    const active = running.get(attempt.id)
+    if (active) {
+      await active
+      continue
+    }
+    if (!pendingCompletion.has(attempt.id)) continue
+    const work = finish(attempt)
+    running.set(attempt.id, work)
+    try {
+      await work
+    } finally {
+      running.delete(attempt.id)
+    }
+  }
+
+  async function finish(attempt: (typeof attempts)[number]) {
     try {
       if (!attempt.cart_id) throw new Error("Payment has no cart")
       const cart = await loadNedarimCart(container, attempt.cart_id)
@@ -50,8 +64,6 @@ export async function completePending(container: MedusaContainer, attemptId?: st
       logger.error(`[nedarim] Paid attempt ${attempt.id} could not complete its order; retry pending, investigate if persistent`)
       // Persistent failures cannot monopolize the first batch and starve later paid orders.
       await ledger.deferCompletion(attempt.id)
-    } finally {
-      running.delete(attempt.id)
     }
   }
 }
