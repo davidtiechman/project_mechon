@@ -181,6 +181,8 @@ export default function AdvertisementPopup({
               {mobileImage && <source media="(max-width: 767px)" srcSet={mobileImage} />}
               <img
                 src={desktopImage}
+                loading="lazy"
+                decoding="async"
                 alt={advertisement.image_alt || ""}
                 className={`h-full w-full ${
                   hasTextContent
