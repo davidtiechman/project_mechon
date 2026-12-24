@@ -1,3 +1,4 @@
+import { container } from "@medusajs/framework"
 import { Context, InferTypeOf } from "@medusajs/framework/types"
 import { EntityManager } from "@medusajs/framework/mikro-orm/knex"
 import { InjectManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
@@ -12,7 +13,6 @@ export default class NedarimPaymentsService extends MedusaService({ NedarimAttem
   private stopClock?: () => void
   __hooks = {
     onApplicationStart: async () => {
-      const { container } = require("@medusajs/framework") as typeof import("@medusajs/framework")
       const { startPaymentClock } = require("../../lib/nedarim-scheduler") as typeof import("../../lib/nedarim-scheduler.js")
       this.stopClock = await startPaymentClock(container)
     },
