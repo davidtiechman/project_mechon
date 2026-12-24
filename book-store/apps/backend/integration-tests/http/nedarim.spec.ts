@@ -9,7 +9,7 @@ import {
 import { CHECKOUT_TERMS_VERSION } from "../../src/lib/checkout-consent"
 import NedarimPaymentsService from "../../src/modules/nedarim-payments/service"
 import { activeNedarimSession, loadNedarimCart } from "../../src/lib/nedarim-checkout"
-import completeNedarimOrders from "../../src/jobs/nedarim-complete-orders"
+import completeNedarimOrders from "../../src/lib/nedarim-complete-orders"
 import reconcileNedarim from "../../src/jobs/nedarim-reconcile"
 import recoverNedarimPayment from "../../src/scripts/recover-nedarim-payment"
 

@@ -1,5 +1,5 @@
 import type { SubscriberArgs, SubscriberConfig } from "@medusajs/framework"
-import { completePending } from "../jobs/nedarim-complete-orders"
+import { completePending } from "../lib/nedarim-complete-orders"
 
 export default async function paid({ container, event }: SubscriberArgs<{ id: string }>) {
   await completePending(container, event.data.id)
