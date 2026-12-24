@@ -104,7 +104,13 @@ async function getCountryCode(
  * Middleware to handle region selection and onboarding status.
  */
 export async function middleware(request: NextRequest) {
-  if (request.nextUrl.pathname.includes(".")) {
+  // Reject scanner paths before region lookup, including country-prefixed URLs.
+  const path = request.nextUrl.pathname
+  if (/^\/(?:[a-z]{2}\/)?(?:wp-admin|wp-login\.php|wp-content|wp-includes|xmlrpc\.php|\.env(?:\.[\w-]+)*|\.git|phpmyadmin)(?:\/|$)/i.test(path)) {
+    return new NextResponse(null, { status: 404 })
+  }
+
+  if (path.includes(".")) {
     return NextResponse.next()
   }
 
