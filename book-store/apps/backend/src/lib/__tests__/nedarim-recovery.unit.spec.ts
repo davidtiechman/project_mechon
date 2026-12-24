@@ -1,4 +1,5 @@
-import reconcile, { config } from "../../jobs/nedarim-reconcile"
+import reconcile from "../nedarim-reconcile"
+import { noteAttemptCreated } from "../nedarim-activity"
 
 it("recovers a missed webhook before advancing the hourly history cursor", async () => {
   const env = process.env
@@ -16,7 +17,7 @@ it("recovers a missed webhook before advancing the hourly history cursor", async
     NEDARIM_API_VALID: "test", NEDARIM_WEBHOOK_SECRET: "a".repeat(32),
     NEDARIM_CALLBACK_BASE_URL: "https://backend.example", NEDARIM_API_PASSWORD: "test" }
   try {
-    expect(config.schedule).toBe("0 * * * *")
+    noteAttemptCreated()
     await reconcile({ resolve: (name: string) => name === "logger" ? console : ledger } as any)
     expect(ledger.recordPayment).toHaveBeenCalledWith(id, "1000", "Card", null)
     expect(ledger.updateNedarimSyncs).toHaveBeenCalledWith({ id: "1234567", last_id: "1000" })

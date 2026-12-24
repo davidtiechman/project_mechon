@@ -10,7 +10,7 @@ import { CHECKOUT_TERMS_VERSION } from "../../src/lib/checkout-consent"
 import NedarimPaymentsService from "../../src/modules/nedarim-payments/service"
 import { activeNedarimSession, loadNedarimCart } from "../../src/lib/nedarim-checkout"
 import completeNedarimOrders from "../../src/lib/nedarim-complete-orders"
-import reconcileNedarim from "../../src/jobs/nedarim-reconcile"
+import reconcileNedarim from "../../src/lib/nedarim-reconcile"
 import recoverNedarimPayment from "../../src/scripts/recover-nedarim-payment"
 
 // Node loads this dependency's mixed CJS/ESM tree correctly; Jest's VM resolver does not.
