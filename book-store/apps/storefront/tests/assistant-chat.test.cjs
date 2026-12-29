@@ -40,26 +40,42 @@ function hook(provider) {
 
 const expected = 'שלום! אני אהרן הידען. השירות עדיין בהקמה ובעז״ה אהיה זמין כאן בקרוב כדי לעזור לכם למצוא ספרים ולקבל מידע על החנות.'
 
-test('local reply waits for the typing delay and returns the exact requested text', async () => {
-  let finish, delay, resolved = false
-  const { getAssistantReply } = load('lib/reply.ts', {}, { setTimeout(fn, ms) { finish = fn; delay = ms; return 1 } })
-  const promise = getAssistantReply([], { signal: new AbortController().signal }).then(value => { resolved = true; return value })
-  await Promise.resolve()
-  assert.equal(resolved, false)
-  assert.equal(delay, 900)
-  finish()
-  assert.equal(await promise, expected)
+const json = (status, body) => ({ ok: status < 400, status, json: async () => body })
+
+test('the provider posts only recent text, starting with the visitor, and returns the reply', async () => {
+  let call
+  const { getAssistantReply } = load('lib/reply.ts', {}, { fetch: async (url, init) => { call = { url, init }; return json(200, { reply: 'תשובה' }) } })
+  const { signal } = new AbortController()
+  const messages = Array.from({ length: 13 }, (_, i) => ({ id: String(i), role: i % 2 ? 'assistant' : 'user', content: i === 11 ? 'א'.repeat(7000) : `m${i}` }))
+  assert.equal(await getAssistantReply(messages, { signal }), 'תשובה')
+  assert.equal(call.url, '/api/assistant/chat')
+  assert.equal(call.init.signal, signal)
+  const sent = JSON.parse(call.init.body).messages
+  assert.equal(sent.length, 11)
+  assert.deepEqual(sent[0], { role: 'user', content: 'm2' })
+  assert.equal(sent[9].content.length, 6000)
 })
 
-test('reply cancellation clears the pending timer', async () => {
-  let cleared = false
-  const { getAssistantReply } = load('lib/reply.ts', {}, { setTimeout: () => 1, clearTimeout: () => { cleared = true } })
-  const controller = new AbortController()
-  const reply = getAssistantReply([], { signal: controller.signal })
-  controller.abort()
-  await assert.rejects(reply, { name: 'AbortError' })
-  assert.equal(cleared, true)
-  await assert.rejects(getAssistantReply([], { signal: controller.signal }), { name: 'AbortError' })
+test('before the service is configured the visitor sees the placeholder reply', async () => {
+  const { getAssistantReply } = load('lib/reply.ts', {}, { fetch: async () => json(503, { code: 'not_configured' }) })
+  assert.equal(await getAssistantReply([{ role: 'user', content: 'שלום' }], { signal: new AbortController().signal }), expected)
+})
+
+test('a server message for the visitor is shown, and a broken response is an error', async () => {
+  const messages = [{ role: 'user', content: 'שלום' }]
+  const limited = load('lib/reply.ts', {}, { fetch: async () => json(429, { code: 'visitor_limit', message: 'נסו בעוד דקה' }) }).getAssistantReply
+  const h = hook(limited)
+  await h.render().send('שלום')
+  assert.equal(h.render().error, 'נסו בעוד דקה')
+  const broken = load('lib/reply.ts', {}, { fetch: async () => ({ ok: true, json: async () => { throw new Error('html') } }) }).getAssistantReply
+  await assert.rejects(broken(messages, { signal: new AbortController().signal }), { message: 'Assistant request failed' })
+})
+
+test('replies are split into text and links to this site only', () => {
+  const { splitReply } = load('lib/reply.ts')
+  assert.deepEqual(JSON.parse(JSON.stringify(splitReply('ראו [סידור](/products/siddur) וגם [x](https://evil.test) [y](//evil.test)'))), [
+    { text: 'ראו ' }, { text: 'סידור', href: '/products/siddur' }, { text: ' וגם [x](https://evil.test) [y](//evil.test)' },
+  ])
 })
 
 test('messages appear immediately; duplicate sends are blocked until the reply arrives', async () => {
@@ -104,4 +120,15 @@ test('a future provider error is surfaced and releases the send lock', async () 
   assert.equal(h.render().isTyping, false)
   await h.render().send('ניסיון נוסף')
   assert.equal(h.render().messages.length, 2)
+})
+
+test('an instant answer waits briefly, and closing the chat ends the wait', async () => {
+  const waits = []
+  const globals = { fetch: async () => json(200, { reply: 'תשובה' }), Date: { now: () => 0 }, clearTimeout() {} }
+  const quick = load('lib/reply.ts', {}, { ...globals, setTimeout: (fn, ms) => { waits.push(ms); fn() } })
+  assert.equal(await quick.getAssistantReply([{ role: 'user', content: 'שלום' }], { signal: new AbortController().signal }), 'תשובה')
+  assert.deepEqual(waits, [900])
+  const controller = new AbortController()
+  const stuck = load('lib/reply.ts', {}, { ...globals, setTimeout: () => { queueMicrotask(() => controller.abort()) } })
+  await stuck.getAssistantReply([{ role: 'user', content: 'שלום' }], { signal: controller.signal })
 })

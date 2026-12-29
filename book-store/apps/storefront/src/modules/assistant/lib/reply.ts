@@ -9,26 +9,66 @@ export type ReplyProvider = (
   options: { signal: AbortSignal }
 ) => Promise<string>
 
+/** An error whose text is written for the visitor. */
+export type VisitorError = Error & { visitorMessage?: string }
+
+// Shown until ANTHROPIC_API_KEY is set, for questions that need the model.
 export const PLACEHOLDER_REPLY =
   "שלום! אני אהרן הידען. השירות עדיין בהקמה ובעז״ה אהיה זמין כאן בקרוב כדי לעזור לכם למצוא ספרים ולקבל מידע על החנות."
 
-// Replace this provider with a POST to /api/assistant/chat when the service is ready.
-// The UI and conversation hook depend only on ReplyProvider, not on its transport.
-export const getAssistantReply: ReplyProvider = async (_messages, { signal }) => {
-  await new Promise<void>((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException("Aborted", "AbortError"))
-      return
-    }
-    const abort = () => {
+// These match the limits of /api/assistant/chat.
+const MAX_HISTORY = 12
+const MAX_MESSAGE_LENGTH = 6_000
+// Some answers need no model and return at once. A short pause keeps one steady
+// rhythm in the chat and leaves time to see that the message was sent.
+const MIN_REPLY_MS = 900
+
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted || ms <= 0) return resolve()
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener("abort", () => {
       clearTimeout(timer)
-      reject(new DOMException("Aborted", "AbortError"))
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", abort)
       resolve()
-    }, 900)
-    signal.addEventListener("abort", abort, { once: true })
+    }, { once: true })
   })
-  return PLACEHOLDER_REPLY
+
+function recentMessages(messages: readonly ChatMessage[]) {
+  const recent = messages.slice(-MAX_HISTORY)
+  // The API requires a conversation to start with the visitor.
+  return recent
+    .slice(Math.max(recent.findIndex(({ role }) => role === "user"), 0))
+    .map(({ role, content }) => ({ role, content: content.slice(0, MAX_MESSAGE_LENGTH) }))
+}
+
+export const getAssistantReply: ReplyProvider = async (messages, { signal }) => {
+  const startedAt = Date.now()
+  const response = await fetch("/api/assistant/chat", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ messages: recentMessages(messages) }),
+    signal,
+  })
+  const result = await response.json().catch(() => null)
+  await pause(MIN_REPLY_MS - (Date.now() - startedAt), signal)
+  if (response.ok && typeof result?.reply === "string") return result.reply
+  if (result?.code === "not_configured") return PLACEHOLDER_REPLY
+  const error: VisitorError = new Error("Assistant request failed")
+  if (typeof result?.message === "string") error.visitorMessage = result.message
+  throw error
+}
+
+export type ReplyPart = { text: string; href?: string }
+
+/** Split a reply into text and links to pages of this site. */
+export function splitReply(content: string): ReplyPart[] {
+  const parts: ReplyPart[] = []
+  let end = 0
+  for (const match of content.matchAll(/\[([^\]\n]+)\]\((\/(?!\/)[^)\s]*)\)/g)) {
+    if (match.index > end) parts.push({ text: content.slice(end, match.index) })
+    parts.push({ text: match[1], href: match[2] })
+    end = match.index + match[0].length
+  }
+  if (end < content.length) parts.push({ text: content.slice(end) })
+  return parts
 }

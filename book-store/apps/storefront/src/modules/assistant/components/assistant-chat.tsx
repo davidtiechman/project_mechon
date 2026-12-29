@@ -4,6 +4,8 @@ import { Dialog, DialogPanel, DialogTitle } from "@headlessui/react"
 import Image from "next/image"
 import { useEffect, useId, useRef, useState, type FormEvent } from "react"
 import { useAssistantChat } from "../hooks/use-assistant-chat"
+import LocalizedClientLink from "@modules/common/components/localized-client-link"
+import { splitReply } from "../lib/reply"
 import { useDraggableLauncher } from "../hooks/use-draggable-launcher"
 
 const LAUNCHER_SEEN_KEY = "aharon-launcher-seen"
@@ -122,13 +124,17 @@ export default function AssistantChat() {
             </header>
 
             <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5">
-              <p className="mb-5 text-center text-sm leading-6 text-[#75634e]">ברוכים הבאים! השירות בהקמה.<br />בינתיים אפשר לשלוח הודעה ולהכיר את אהרן.</p>
+              <p className="mb-5 text-center text-sm leading-6 text-[#75634e]">ברוכים הבאים! אפשר לשאול את אהרן על הספרים ועל החנות.<br />אהרן הוא עוזר אוטומטי מבוסס בינה מלאכותית ועלול לטעות. ההודעות עשויות להיות מעובדות אצל ספק חיצוני, לכן אין לכתוב פרטים אישיים או פרטי תשלום.</p>
               <div role="log" aria-label="השיחה עם אהרן הידען" aria-live="polite" aria-relevant="additions" className="space-y-4">
                 {messages.map((message) => (
                   <div key={message.id} className={`flex ${message.role === "user" ? "justify-start" : "justify-end"}`}>
                     <div className={`max-w-[88%] whitespace-pre-wrap break-words rounded-2xl px-4 py-3 text-base leading-7 [overflow-wrap:anywhere] ${message.role === "user" ? "rounded-tr-sm bg-[#60432f] text-white" : "rounded-tl-sm border border-[#e1d4c4] bg-white text-[#4b3c2c]"}`}>
                       <span className="sr-only">{message.role === "user" ? "אתם: " : "אהרן הידען: "}</span>
-                      <span dir="auto">{message.content}</span>
+                      <span dir="auto">
+                        {message.role === "user" ? message.content : splitReply(message.content).map((part, index) => part.href ? (
+                          <LocalizedClientLink key={index} href={part.href} onClick={() => setOpen(false)} className="font-semibold text-[#7b3f1f] underline underline-offset-4">{part.text}</LocalizedClientLink>
+                        ) : part.text)}
+                      </span>
                     </div>
                   </div>
                 ))}

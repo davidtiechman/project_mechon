@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { getAssistantReply, type ChatMessage, type ReplyProvider } from "../lib/reply"
+import { getAssistantReply, type ChatMessage, type ReplyProvider, type VisitorError } from "../lib/reply"
 
 export function useAssistantChat(reply: ReplyProvider = getAssistantReply) {
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -27,8 +27,8 @@ export function useAssistantChat(reply: ReplyProvider = getAssistantReply) {
       if (controller.signal.aborted) return
       history.current = [...history.current, { id: String(++nextId.current), role: "assistant", content: answer }]
       setMessages(history.current)
-    } catch {
-      if (!controller.signal.aborted) setError("לא הצלחנו להציג תשובה. אפשר לשלוח את ההודעה שוב.")
+    } catch (cause) {
+      if (!controller.signal.aborted) setError((cause as VisitorError)?.visitorMessage || "לא הצלחנו להציג תשובה. אפשר לשלוח את ההודעה שוב.")
     } finally {
       if (!controller.signal.aborted) {
         pending.current = null
