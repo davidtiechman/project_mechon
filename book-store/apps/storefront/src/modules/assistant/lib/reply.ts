@@ -12,13 +12,26 @@ export type ReplyProvider = (
 /** An error whose text is written for the visitor. */
 export type VisitorError = Error & { visitorMessage?: string }
 
-// Shown until ANTHROPIC_API_KEY is set on the storefront server.
+// Shown until ANTHROPIC_API_KEY is set, for questions that need the model.
 export const PLACEHOLDER_REPLY =
   "שלום! אני אהרן הידען. השירות עדיין בהקמה ובעז״ה אהיה זמין כאן בקרוב כדי לעזור לכם למצוא ספרים ולקבל מידע על החנות."
 
 // These match the limits of /api/assistant/chat.
 const MAX_HISTORY = 12
 const MAX_MESSAGE_LENGTH = 6_000
+// Some answers need no model and return at once. A short pause keeps one steady
+// rhythm in the chat and leaves time to see that the message was sent.
+const MIN_REPLY_MS = 900
+
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted || ms <= 0) return resolve()
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer)
+      resolve()
+    }, { once: true })
+  })
 
 function recentMessages(messages: readonly ChatMessage[]) {
   const recent = messages.slice(-MAX_HISTORY)
@@ -29,6 +42,7 @@ function recentMessages(messages: readonly ChatMessage[]) {
 }
 
 export const getAssistantReply: ReplyProvider = async (messages, { signal }) => {
+  const startedAt = Date.now()
   const response = await fetch("/api/assistant/chat", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -36,6 +50,7 @@ export const getAssistantReply: ReplyProvider = async (messages, { signal }) => 
     signal,
   })
   const result = await response.json().catch(() => null)
+  await pause(MIN_REPLY_MS - (Date.now() - startedAt), signal)
   if (response.ok && typeof result?.reply === "string") return result.reply
   if (result?.code === "not_configured") return PLACEHOLDER_REPLY
   const error: VisitorError = new Error("Assistant request failed")

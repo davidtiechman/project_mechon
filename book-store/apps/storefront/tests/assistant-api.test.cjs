@@ -22,6 +22,7 @@ function load(file, dependencies = {}, globals = {}) {
 const price = (amount, original = amount) => ({ calculated_price: `₪${amount}`, calculated_price_number: amount, original_price: `₪${original}`, original_price_number: original })
 const knowledge = load('lib/assistant/knowledge.ts', { '@lib/util/get-product-price': { getPricesForVariant: (variant) => variant.price || null } })
 const limits = load('lib/assistant/usage-limit.ts')
+const quick = load('lib/assistant/quick-reply.ts', { './knowledge': knowledge })
 const prompt = load('lib/assistant/prompt.ts')
 const contact = { phone: '02-1', email: 'a@b.test', fax: '02-2' }
 const book = (fields = {}) => ({ id: 'p1', title: 'סידור', handle: 'siddur', description: 'נוסח ספרד', variants: [{ title: 'רגיל', price: price(36, 40), manage_inventory: true, inventory_quantity: 2 }], ...fields })
@@ -72,12 +73,13 @@ test('links to unknown pages become plain text', () => {
 
 test('usage limits reset by minute and by day', () => {
   let time = 0
-  const check = limits.createUsageLimiter({ perMinute: 2, perDay: 4, now: () => time })
-  assert.deepEqual([check('a'), check('a'), check('a'), check('b')], ['ok', 'ok', 'visitor_limit', 'ok'])
+  const usage = limits.createUsageLimiter({ perMinute: 2, perDay: 1, now: () => time })
+  assert.deepEqual(['a', 'a', 'a', 'b'].map(usage.allowVisitor), [true, true, false, true])
+  assert.deepEqual([usage.allowModel(), usage.allowModel()], [true, false])
   time = 60_000
-  assert.deepEqual([check('a'), check('a')], ['ok', 'daily_limit'])
+  assert.deepEqual([usage.allowVisitor('a'), usage.allowModel()], [true, false])
   time = 24 * 60 * 60_000
-  assert.equal(check('a'), 'ok')
+  assert.equal(usage.allowModel(), true)
 })
 
 function route({ env = { ANTHROPIC_API_KEY: 'test' }, create } = {}) {
@@ -86,7 +88,7 @@ function route({ env = { ANTHROPIC_API_KEY: 'test' }, create } = {}) {
   class Client { static APIError = APIError; messages = { create: async (params) => { calls.push(params); return create(params, APIError) } } }
   const { POST } = load('app/api/assistant/chat/route.ts', {
     '@anthropic-ai/sdk': { __esModule: true, default: Client },
-    '@lib/assistant/knowledge': knowledge, '@lib/assistant/prompt': prompt, '@lib/assistant/usage-limit': limits,
+    '@lib/assistant/knowledge': knowledge, '@lib/assistant/prompt': prompt, '@lib/assistant/usage-limit': limits, '@lib/assistant/quick-reply': quick,
     '@lib/contact-details': { contactDetails: contact },
     '@lib/data/products': { listAllProducts: async () => [book()] },
     '@lib/data/site-content': { listContent: async () => [], listFaq: async () => [] },
@@ -99,7 +101,7 @@ function route({ env = { ANTHROPIC_API_KEY: 'test' }, create } = {}) {
   })
   return { send, calls, logs }
 }
-const ask = (content = 'שלום') => ({ messages: [{ role: 'user', content }] })
+const ask = (content = 'מה מתאים לבר מצווה?') => ({ messages: [{ role: 'user', content }] })
 const answer = (text, stop_reason = 'end_turn') => async () => ({ stop_reason, content: [{ type: 'thinking', thinking: '' }, { type: 'text', text }] })
 
 test('the route answers from site information and removes invented links', async () => {
@@ -149,4 +151,52 @@ test('the daily limit stops calls to the model', async () => {
   assert.equal((await send(ask())).status, 200)
   const second = await send(ask())
   assert.deepEqual([second.status, second.body.code, calls.length], [429, 'daily_limit', 1])
+  assert.equal((await send(ask('מה הטלפון?'))).status, 200)
+})
+
+const shelf = [
+  book({ title: 'סידור עבודת השם', handle: 'siddur', variants: [{ title: 'קטן', price: price(36, 40) }, { title: 'גדול', price: price(60), manage_inventory: true, inventory_quantity: 0 }] }),
+  book({ title: 'סידור לילדים', handle: 'kids', variants: [{ title: 'x', price: price(20) }] }),
+  book({ title: 'קינות', handle: 'kinot', variants: [{ title: 'x', price: price(15) }] }),
+  book({ title: 'הליכות שבת', handle: 'shabbat', variants: [{ title: 'x' }] }),
+]
+const faq = [
+  { question: 'תוך כמה זמן מגיע המשלוח?', answer: '<p>עד שבוע.</p>' },
+  { question: 'יש איסוף עצמי?', answer: 'כן, בתיאום.' },
+  { question: 'מה שעות הפעילות?', answer: '[יש להשלים שעות]' },
+]
+const reply = (content, earlier = []) => quick.getQuickReply([...earlier, { role: 'user', content }], { products: shelf, faq, contact })
+
+test('simple questions are answered from site data in many wordings', () => {
+  for (const [question, expected] of [
+    ['מה הטלפון שלכם?', /02-1/], ['אפשר מספר טלפון בבקשה', /02-1/], ['מה הטלפן?', /02-1/], ['איך אפשר להתקשר?', /02-1/],
+    ['מה כתובת הדוא"ל?', /a@b\.test/], ['טלפון ומייל', /02-1.*a@b\.test/], ['מה הפקס', /02-2/],
+    ['איך יוצרים קשר?', /טופס הפנייה/], ['אני רוצה לדבר עם נציג', /טופס הפנייה/],
+    ['איפה ההזמנה שלי?', /אין לי גישה להזמנות/], ['אתה בוט?', /עוזר אוטומטי/],
+    ['כמה עולה סידור עבודת השם?', /\/products\/siddur\)[\s\S]*קטן: ₪36 \(במקום ₪40\), זמין להזמנה\nגדול: ₪60, אזל כרגע/],
+    ['מה המחיר של הקינות', /\/products\/kinot\): ₪15, זמין/], ['יש קינות במלאי?', /₪15/], ['קינות', /₪15/],
+    ['תוך כמה זמן מגיע משלוח', /^עד שבוע\.$/], ['אפשר איסוף עצמי?', /^כן, בתיאום\.$/],
+    ['שלום, מה הטלפון?', /^שלום וברכה! .*02-1/], ['בוקר טוב', /^שלום/], ['תודה רבה!', /^בשמחה/],
+  ]) assert.match(reply(question) || 'null', expected, question)
+})
+
+test('anything not fully understood is left to Claude', () => {
+  for (const question of [
+    'מה הטלפון של המחבר?', 'תוכלו להתקשר אלי?', 'כמה עולה?', 'כמה עולה סידור?', 'כמה עולה משלוח?', 'מה המחיר של הליכות שבת',
+    'כמה עמודים יש בקינות?', 'יש הנחה על קינות?', 'מה ההבדל בין סידור עבודת השם לסידור לילדים', 'האם מותר לקרוא קינות בשבת?',
+    'לא תודה', 'תודה, אבל זה לא עוזר', 'אין איסוף עצמי?', 'איפה איסוף עצמי?', 'מה שעות הפעילות?', 'איך מזמינים?', 'כן', 'do you ship?', '???',
+  ]) assert.equal(reply(question), null, question)
+})
+
+test('context is respected: no repeated phrases, and a bare title mid-chat goes to Claude', () => {
+  const earlier = [{ role: 'user', content: 'תודה' }, { role: 'assistant', content: reply('תודה') }]
+  assert.notEqual(reply('תודה', earlier), reply('תודה'))
+  assert.equal(reply('קינות', earlier), null)
+  assert.doesNotMatch(reply('שלום, מה הטלפון?', earlier), /שלום/)
+})
+
+test('the route answers simple questions without a key or a model call', async () => {
+  const { send, calls } = route({ env: {}, create: answer('x') })
+  assert.match((await send(ask('מה הטלפון?'))).body.reply, /02-1/)
+  assert.equal(calls.length, 0)
 })

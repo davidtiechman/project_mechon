@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk"
 import { buildKnowledge, cleanReply } from "@lib/assistant/knowledge"
 import { ASSISTANT_INSTRUCTIONS, REFUSAL_REPLY } from "@lib/assistant/prompt"
+import { getQuickReply } from "@lib/assistant/quick-reply"
 import { createUsageLimiter } from "@lib/assistant/usage-limit"
 import { contactDetails } from "@lib/contact-details"
 import { listAllProducts } from "@lib/data/products"
@@ -29,7 +30,7 @@ const schema = z.object({
 const dailyLimit = Number(process.env.ASSISTANT_DAILY_LIMIT)
 // Many visitors can share one address behind a filtered internet provider, so
 // the per-address limit is generous and the daily limit bounds the cost.
-const checkUsage = createUsageLimiter({
+const usage = createUsageLimiter({
   perMinute: 20,
   perDay: Number.isInteger(dailyLimit) && dailyLimit > 0 ? dailyLimit : 500,
 })
@@ -42,7 +43,7 @@ const visitorAddress = (request: NextRequest) =>
   request.headers.get("x-forwarded-for")?.split(",")[0].trim() ||
   "unknown"
 
-async function loadKnowledge() {
+async function loadSource() {
   const [products, faq, pages, brands] = await Promise.all([
     listAllProducts({
       countryCode: process.env.NEXT_PUBLIC_DEFAULT_REGION || "il",
@@ -51,12 +52,10 @@ async function loadKnowledge() {
     listContent("pages"),
     listContent("brands"),
   ])
-  return buildKnowledge({ products, faq, pages, brands, contact: contactDetails })
+  return { products, faq, pages, brands, contact: contactDetails }
 }
 
 export async function POST(request: NextRequest) {
-  const apiKey = process.env.ANTHROPIC_API_KEY
-  if (!apiKey) return failure(503, "not_configured", "השירות עדיין אינו פעיל")
   if (request.headers.get("sec-fetch-site") === "cross-site")
     return failure(403, "forbidden", "הבקשה נדחתה")
 
@@ -73,14 +72,21 @@ export async function POST(request: NextRequest) {
   if (!parsed.success || parsed.data.messages[0].role !== "user" || parsed.data.messages.at(-1)?.role !== "user")
     return failure(400, "invalid", "לא ניתן לקרוא את ההודעה")
 
-  const usage = checkUsage(visitorAddress(request))
-  if (usage === "visitor_limit")
-    return failure(429, usage, "נשלחו הודעות רבות בזמן קצר. אפשר לנסות שוב בעוד דקה.")
-  if (usage === "daily_limit")
-    return failure(429, usage, `אהרן ענה היום להרבה פניות ויחזור מחר. בינתיים אפשר להתקשר: ${contactDetails.phone}`)
+  if (!usage.allowVisitor(visitorAddress(request)))
+    return failure(429, "visitor_limit", "נשלחו הודעות רבות בזמן קצר. אפשר לנסות שוב בעוד דקה.")
 
   try {
-    const knowledge = await loadKnowledge()
+    const source = await loadSource()
+    // Simple questions are answered from the site's data; the rest go to Claude.
+    const quickReply = getQuickReply(parsed.data.messages, source)
+    if (quickReply) return NextResponse.json({ reply: quickReply })
+
+    const apiKey = process.env.ANTHROPIC_API_KEY
+    if (!apiKey) return failure(503, "not_configured", "השירות עדיין אינו פעיל")
+    if (!usage.allowModel())
+      return failure(429, "daily_limit", `אהרן ענה היום להרבה פניות ויחזור מחר. בינתיים אפשר להתקשר: ${contactDetails.phone}`)
+
+    const knowledge = buildKnowledge(source)
     const client = new Anthropic({ apiKey, timeout: 25_000, maxRetries: 1 })
     const response = await client.messages.create(
       {

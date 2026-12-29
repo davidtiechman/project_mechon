@@ -124,7 +124,7 @@ export default function AssistantChat() {
             </header>
 
             <div ref={transcript} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5">
-              <p className="mb-5 text-center text-sm leading-6 text-[#75634e]">ברוכים הבאים! אפשר לשאול את אהרן על הספרים ועל החנות.<br />אהרן הוא עוזר אוטומטי מבוסס בינה מלאכותית ועלול לטעות. ההודעות מעובדות אצל ספק חיצוני, לכן אין לכתוב פרטים אישיים או פרטי תשלום.</p>
+              <p className="mb-5 text-center text-sm leading-6 text-[#75634e]">ברוכים הבאים! אפשר לשאול את אהרן על הספרים ועל החנות.<br />אהרן הוא עוזר אוטומטי מבוסס בינה מלאכותית ועלול לטעות. ההודעות עשויות להיות מעובדות אצל ספק חיצוני, לכן אין לכתוב פרטים אישיים או פרטי תשלום.</p>
               <div role="log" aria-label="השיחה עם אהרן הידען" aria-live="polite" aria-relevant="additions" className="space-y-4">
                 {messages.map((message) => (
                   <div key={message.id} className={`flex ${message.role === "user" ? "justify-start" : "justify-end"}`}>

@@ -121,3 +121,14 @@ test('a future provider error is surfaced and releases the send lock', async () 
   await h.render().send('ניסיון נוסף')
   assert.equal(h.render().messages.length, 2)
 })
+
+test('an instant answer waits briefly, and closing the chat ends the wait', async () => {
+  const waits = []
+  const globals = { fetch: async () => json(200, { reply: 'תשובה' }), Date: { now: () => 0 }, clearTimeout() {} }
+  const quick = load('lib/reply.ts', {}, { ...globals, setTimeout: (fn, ms) => { waits.push(ms); fn() } })
+  assert.equal(await quick.getAssistantReply([{ role: 'user', content: 'שלום' }], { signal: new AbortController().signal }), 'תשובה')
+  assert.deepEqual(waits, [900])
+  const controller = new AbortController()
+  const stuck = load('lib/reply.ts', {}, { ...globals, setTimeout: () => { queueMicrotask(() => controller.abort()) } })
+  await stuck.getAssistantReply([{ role: 'user', content: 'שלום' }], { signal: controller.signal })
+})

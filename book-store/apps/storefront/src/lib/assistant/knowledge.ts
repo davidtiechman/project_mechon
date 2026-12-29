@@ -42,24 +42,33 @@ export function toPlainText(html?: string | null, limit = Infinity): string {
   return text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text
 }
 
-function describeVariant(variant: HttpTypes.StoreProductVariant): string {
+export function variantFacts(variant: HttpTypes.StoreProductVariant) {
   const price = getPricesForVariant(
     variant as Parameters<typeof getPricesForVariant>[0]
   )
   const options = (variant.options || []).map((option) => option.value)
-  const name = Array.from(new Set(options.length ? options : [variant.title]))
-    .filter((value) => value && !/^default/i.test(value))
-    .join(", ")
-  const available =
-    !variant.manage_inventory ||
-    variant.allow_backorder ||
-    (variant.inventory_quantity ?? 0) > 0
+  return {
+    name: Array.from(new Set(options.length ? options : [variant.title]))
+      .filter((value) => value && !/^default/i.test(value))
+      .join(", "),
+    price: price?.calculated_price,
+    original:
+      price && price.original_price_number > price.calculated_price_number
+        ? price.original_price
+        : undefined,
+    available:
+      !variant.manage_inventory ||
+      !!variant.allow_backorder ||
+      (variant.inventory_quantity ?? 0) > 0,
+  }
+}
+
+function describeVariant(variant: HttpTypes.StoreProductVariant): string {
+  const { name, price, original, available } = variantFacts(variant)
   return [
     name || "מהדורה יחידה",
-    `מחיר: ${price?.calculated_price || "לא צוין"}`,
-    price && price.original_price_number > price.calculated_price_number
-      ? `לפני הנחה: ${price.original_price}`
-      : "",
+    `מחיר: ${price || "לא צוין"}`,
+    original ? `לפני הנחה: ${original}` : "",
     available ? "זמין להזמנה" : "אזל מהמלאי",
   ].filter(Boolean).join(" | ")
 }
