@@ -1,18 +1,19 @@
 import Anthropic from "@anthropic-ai/sdk"
+import { selectContext } from "@lib/assistant/context"
 import { buildKnowledge, cleanReply } from "@lib/assistant/knowledge"
 import { ASSISTANT_INSTRUCTIONS, REFUSAL_REPLY } from "@lib/assistant/prompt"
 import { getQuickReply } from "@lib/assistant/quick-reply"
 import { createUsageLimiter } from "@lib/assistant/usage-limit"
-import { contactDetails } from "@lib/contact-details"
+import { accessibilityContact, contactDetails } from "@lib/contact-details"
 import { listAllProducts } from "@lib/data/products"
-import { listAllArticles, listContent, listFaq } from "@lib/data/site-content"
+import { getActiveCatalog, listAllArticles, listContent, listFaq } from "@lib/data/site-content"
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 
 export const maxDuration = 60
 
 const MAX_BODY_BYTES = 80_000
-// The visitor's whole chat is sent each time; older messages are left out.
+// What the browser may send. Claude gets only what selectContext keeps.
 const MAX_HISTORY = 12
 
 const schema = z.object({
@@ -44,7 +45,7 @@ const visitorAddress = (request: NextRequest) =>
   "unknown"
 
 async function loadSource() {
-  const [products, faq, pages, brands, articles] = await Promise.all([
+  const [products, faq, pages, brands, articles, catalog] = await Promise.all([
     listAllProducts({
       countryCode: process.env.NEXT_PUBLIC_DEFAULT_REGION || "il",
     }),
@@ -52,8 +53,9 @@ async function loadSource() {
     listContent("pages"),
     listContent("brands"),
     listAllArticles(),
+    getActiveCatalog(),
   ])
-  return { products, faq, pages, brands, articles, contact: contactDetails }
+  return { products, faq, pages, brands, articles, contact: contactDetails, accessibility: accessibilityContact, hasCatalog: Boolean(catalog) }
 }
 
 export async function POST(request: NextRequest) {
@@ -87,7 +89,8 @@ export async function POST(request: NextRequest) {
     if (!usage.allowModel())
       return failure(429, "daily_limit", `אהרן ענה היום להרבה פניות ויחזור מחר. בינתיים אפשר להתקשר: ${contactDetails.phone}`)
 
-    const knowledge = buildKnowledge(source, parsed.data.messages)
+    const messages = selectContext(parsed.data.messages)
+    const knowledge = buildKnowledge(source, messages)
     const client = new Anthropic({ apiKey, timeout: 25_000, maxRetries: 1 })
     const response = await client.messages.create(
       {
@@ -107,7 +110,7 @@ export async function POST(request: NextRequest) {
             text: `<relevant_information>\n${knowledge.relevant || "לא נמצא פירוט נוסף."}\n</relevant_information>`,
           },
         ],
-        messages: parsed.data.messages,
+        messages,
       },
       { signal: request.signal }
     )
@@ -117,7 +120,7 @@ export async function POST(request: NextRequest) {
     const text = response.content
       .flatMap((block) => (block.type === "text" ? [block.text] : []))
       .join("")
-    const reply = cleanReply(text, knowledge.paths)
+    const reply = cleanReply(text, knowledge.paths, source)
     if (!reply) throw new Error(`Empty reply (${response.stop_reason})`)
     return NextResponse.json({
       reply: response.stop_reason === "max_tokens" ? `${reply}…` : reply,

@@ -20,15 +20,18 @@ function load(file, dependencies = {}, globals = {}) {
 }
 
 const price = (amount, original = amount) => ({ calculated_price: `₪${amount}`, calculated_price_number: amount, original_price: `₪${original}`, original_price_number: original })
+const contactFile = load('lib/contact-details.ts')
+const accessibility = { name: 'דוד', phone: '053-1112222', email: 'n@b.test' }
 const wordTools = load('lib/assistant/words.ts')
 const search = load('lib/assistant/search.ts', { './words': wordTools })
-const knowledge = load('lib/assistant/knowledge.ts', { './search': search, '@lib/util/get-product-price': { getPricesForVariant: (variant) => variant.price || null } })
+const knowledge = load('lib/assistant/knowledge.ts', { './search': search, './site-guide': load('lib/assistant/site-guide.ts'), '@lib/contact-details': contactFile, '@lib/util/brand-tags': load('lib/util/brand-tags.ts'), '@lib/data/institute-projects': load('lib/data/institute-projects.ts'), '@lib/util/get-product-price': { getPricesForVariant: (variant) => variant.price || null } })
 const limits = load('lib/assistant/usage-limit.ts')
 const quick = load('lib/assistant/quick-reply.ts', { './knowledge': knowledge, './words': wordTools })
+const context = load('lib/assistant/context.ts', { './words': wordTools })
 const prompt = load('lib/assistant/prompt.ts')
 const contact = { phone: '02-1', email: 'a@b.test', fax: '02-2' }
 const book = (fields = {}) => ({ id: 'p1', title: 'סידור', handle: 'siddur', description: 'נוסח ספרד', variants: [{ title: 'רגיל', price: price(36, 40), manage_inventory: true, inventory_quantity: 2 }], ...fields })
-const source = (fields = {}) => ({ products: [book()], faq: [], pages: [], brands: [], articles: [], contact, ...fields })
+const source = (fields = {}) => ({ products: [book()], faq: [], pages: [], brands: [], articles: [], contact, accessibility, hasCatalog: false, ...fields })
 
 const about = (content, fields, earlier = []) => knowledge.buildKnowledge(source(fields), [...earlier, { role: 'user', content }])
 
@@ -39,6 +42,7 @@ test('every book is listed with price and address, and the asked one in full', (
     book({ handle: 'zmirot', title: 'זמירות', variants: [{ title: 'x', manage_inventory: true, inventory_quantity: 0, allow_backorder: true, price: price(5) }] }),
   ] })
   assert.match(base, /- סידור \| \/products\/siddur \| ₪36 \| נוסח ספרד/)
+  assert.match(about('x', { products: [shelf[0]] }).base, /\| קטן ₪36 \/ גדול ₪60 \|/)
   assert.match(base, /- קינות \| \/products\/kinot \| מחיר לא צוין \| אזל מהמלאי/)
   assert.match(base, /- זמירות \| \/products\/zmirot \| ₪5 \| נוסח/)
   assert.match(relevant, /### ספר: סידור[\s\S]* סוף\n- רגיל \| מחיר: ₪36 \| לפני הנחה: ₪40 \| זמין להזמנה/)
@@ -75,8 +79,8 @@ test('with much content, only relevant details are sent and nothing is dropped f
   assert.ok(history.paths.has('/articles/a33'))
   assert.equal(gift.base, history.base, 'the cached part must not depend on the question')
   for (const { base, relevant } of [gift, history, about('ביאורי תיאור כללי דברי תשובה', large(1000))]) {
-    assert.ok(base.length <= 50_200, `base ${base.length}`)
-    assert.ok(relevant.length <= 22_100, `relevant ${relevant.length}`)
+    assert.ok(base.length <= 60_200, `base ${base.length}`)
+    assert.ok(relevant.length <= 18_100, `relevant ${relevant.length}`)
   }
   assert.ok(elapsed < 2000, `took ${elapsed}ms`)
   console.log(`# 150 books: base ${gift.base.length}, relevant ${gift.relevant.length} characters, ${Math.round(elapsed)} ms`)
@@ -89,11 +93,25 @@ test('a follow-up question keeps the book linked in the last answer', () => {
   assert.match(relevant, /\/products\/b42\n/)
 })
 
-test('links to unknown pages become plain text', () => {
+test('replies become plain text with links to real pages only', () => {
+  const clean = (text, paths) => knowledge.cleanReply(text, new Set(paths), source())
+  assert.equal(clean(' **ראו** [א](/products/a) [ב](/products/b) [ג](https://evil.test) ', ['/products/a']), 'ראו [א](/products/a) ב ג')
   assert.equal(
-    knowledge.cleanReply(' **ראו** [א](/products/a) [ב](/products/b) [ג](https://evil.test) ', new Set(['/products/a'])),
-    'ראו [א](/products/a) ב ג'
+    clean('<p>מומלץ <a class="x" href="/products/סידור">סידור</a> או <a href="https://evil.test">אחר</a></p>', ['/products/סידור']),
+    'מומלץ [סידור](/products/סידור) או אחר'
   )
+  assert.equal(clean(`[א](${encodeURI('/products/סידור')})`, ['/products/סידור']), '[א](/products/סידור)')
+})
+
+test('only the real phone numbers reach the visitor', () => {
+  const real = { contact: { phone: '02-5386591', email: 'a@b.test', fax: '02-5386379' }, accessibility, faq: [{ question: 'מוקד?', answer: '<p>1-800-123-456</p>' }] }
+  const clean = (text) => knowledge.cleanReply(text, new Set(), real)
+  for (const wrong of ['02-500-1500', '025001500', '050-1234567', '1-700-500-600'])
+    assert.equal(clean(`טלפון ${wrong}.`), 'טלפון 02-5386591.', wrong)
+  for (const right of ['טלפון 02-538-6591, פקס 02-5386379', 'מוקד 1-800-123-456', 'מיקוד 9447607, ח.פ. 514692946, ₪60.00', 'מסת״ב 978-965-0000-12-3'])
+    assert.equal(clean(right), right)
+  const { base } = about('שלום', { ...real, pages: [{ slug: 'contact', title: 'צור קשר', content: '<p>טלפון: 02-500-1500</p>' }] })
+  assert.doesNotMatch(base, /500-1500/)
 })
 
 test('usage limits reset by minute and by day', () => {
@@ -113,10 +131,10 @@ function route({ env = { ANTHROPIC_API_KEY: 'test' }, create } = {}) {
   class Client { static APIError = APIError; messages = { create: async (params) => { calls.push(params); return create(params, APIError) } } }
   const { POST } = load('app/api/assistant/chat/route.ts', {
     '@anthropic-ai/sdk': { __esModule: true, default: Client },
-    '@lib/assistant/knowledge': knowledge, '@lib/assistant/prompt': prompt, '@lib/assistant/usage-limit': limits, '@lib/assistant/quick-reply': quick,
-    '@lib/contact-details': { contactDetails: contact },
+    '@lib/assistant/context': context, '@lib/assistant/knowledge': knowledge, '@lib/assistant/prompt': prompt, '@lib/assistant/usage-limit': limits, '@lib/assistant/quick-reply': quick,
+    '@lib/contact-details': { contactDetails: contact, accessibilityContact: accessibility },
     '@lib/data/products': { listAllProducts: async () => [book()] },
-    '@lib/data/site-content': { listContent: async () => [], listFaq: async () => [], listAllArticles: async () => [] },
+    '@lib/data/site-content': { listContent: async () => [], listFaq: async () => [], listAllArticles: async () => [], getActiveCatalog: async () => null },
     'next/server': { NextResponse: { json: (body, init) => ({ status: init?.status || 200, body }) } },
     zod: require('zod'),
   }, { process: { env }, console: { error: (...args) => logs.push(JSON.stringify(args)) } })
@@ -192,7 +210,7 @@ const faq = [
   { question: 'יש איסוף עצמי?', answer: 'כן, בתיאום.' },
   { question: 'מה שעות הפעילות?', answer: '[יש להשלים שעות]' },
 ]
-const reply = (content, earlier = []) => quick.getQuickReply([...earlier, { role: 'user', content }], { products: shelf, faq, contact })
+const reply = (content, earlier = []) => quick.getQuickReply([...earlier, { role: 'user', content }], { products: shelf, faq, contact, accessibility })
 
 test('simple questions are answered from site data in many wordings', () => {
   for (const [question, expected] of [
@@ -233,7 +251,7 @@ test('natural wordings from the live shop, with its real book names', () => {
     ['סידור עבודת השם', 'siddur', 60], ['סידור עבודת השם לשבת קודש', 'shabbat', 80], ['סידור לתלמידים - כריכה קשה', 'students', 55],
     ['קינות עבודת השם - כריכה קשה', 'kinot', 36], ['זמירות עבודת השם', 'zmirot', 20], ['זמירות עבודת השם - כריכה רכה', 'zmirot-soft', 10],
   ].map(([title, handle, amount]) => book({ title, handle, variants: [{ title: 'x', price: price(amount) }] }))
-  const say = (content) => quick.getQuickReply([{ role: 'user', content }], { products: live, faq: [], contact })
+  const say = (content) => quick.getQuickReply([{ role: 'user', content }], { products: live, faq: [], contact, accessibility })
   for (const question of ['מה מספר של מכון מעשה רוקח', 'מה המספר שלכם', 'תן לי את המספר']) assert.match(say(question) || 'null', /02-1/, question)
   assert.match(say('כמה עולה סידור עבודת השם'), /^המחיר של \[סידור עבודת השם\]\(\/products\/siddur\): ₪60/)
   assert.match(say('מה המחיר של קינות'), /\/products\/kinot\): ₪36/)
@@ -245,4 +263,57 @@ test('natural wordings from the live shop, with its real book names', () => {
   assert.match(say('איזה ספרים יש לכם?'), /\/store/)
   for (const question of ['מה ההבדל בין הסידורים', 'יש סידור באותיות גדולות?', 'יש לכם ספרים לילדים?', 'איפה אתם נמצאים', 'מה שעות הפתיחה', 'יש?', 'כמה עולה ספר'])
     assert.equal(say(question), null, question)
+})
+
+test('questions a visitor asked and the bot could not answer', () => {
+  for (const question of ['מי רכז נגישות', 'מי אחראי על נגישות', 'מי אחראי על רכז נגישות', 'מה הטלפון של רכז הנגישות'])
+    assert.match(reply(question) || 'null', /דוד.*053-1112222.*n@b\.test/, question)
+  for (const question of ['האם חייבים אזור אישי כדי לבצע הזמנה', 'צריך להירשם כדי להזמין?', 'אפשר להזמין בלי חשבון?'])
+    assert.match(reply(question) || 'null', /^אין צורך בחשבון/, question)
+  for (const question of ['האם יש לי חשבון', 'איך פותחים חשבון', 'האם האתר נגיש']) assert.equal(reply(question), null, question)
+})
+
+test('the site guide, series membership and coordinator reach the model', () => {
+  const tagged = (title, handle, value) => book({ id: handle, title, handle, tags: [{ value }] })
+  const { base, paths } = about('x', {
+    products: [tagged('סידור לתלמידים', 'students', 'תלמידים'), tagged('ספר חדש', 'new', 'מוצר חדש'), book({ id: 'q', title: 'קינות', handle: 'kinot' })],
+    brands: [{ id: 'b1', title: 'נשים וילדים', slug: 'women-children' }, { id: 'b2', title: 'עבודת השם', slug: 'avodat-hashem', products: [{ id: 'q' }] }, { id: 'b3', title: 'פרשת מרדכי', slug: 'pm' }],
+    pages: [{ slug: 'accessibility', title: 'נגישות', content: '<p>שם רכז הנגישות: [יש להשלים]<br>טלפון: </p>' }],
+  })
+  assert.match(base, /- נשים וילדים \| \/brands\/women-children \| ספרים: סידור לתלמידים\n/)
+  assert.match(base, /- עבודת השם \| \/brands\/avodat-hashem \| ספרים: קינות\n/)
+  assert.match(base, /פרשת מרדכי \| \/brands\/pm \| עדיין אין בסדרה ספרים/)
+  assert.match(base, /רכז הנגישות: דוד, טלפון 053-1112222/)
+  assert.match(base, /שם רכז הנגישות: דוד/)
+  assert.match(base, /אין חובה לפתוח חשבון/)
+  assert.match(base, /עדיין אין קטלוג להורדה/)
+  assert.match(about('x', { hasCatalog: true }).base, /יש קטלוג להורדה/)
+  assert.ok(paths.has('/account'))
+})
+
+test('earlier messages go to the model only when the question needs them', async () => {
+  const chat = (last, reply = 'תשובה ראשונה.') => [
+    { role: 'user', content: 'שאלה ישנה' }, { role: 'assistant', content: 'תשובה ישנה' },
+    { role: 'user', content: 'ספרי לי על קינות' }, { role: 'assistant', content: reply },
+    { role: 'user', content: 'תודה' }, { role: 'assistant', content: 'בשמחה' + (reply.includes('?') ? '?' : '') },
+    { role: 'user', content: last },
+  ]
+  const count = (...args) => context.selectContext(chat(...args)).length
+  for (const question of ['האם יש מע״מ על המוצרים', 'מה זה פרשת מרדכי', 'מי פיתח את האתר הזמין', 'כמה זמן לוקח למשלוח להגיע', 'האם כדי לבצע הזמנה חייבים אזור אישי'])
+    assert.equal(count(question), 1, question)
+  for (const question of ['לאיזה סוג אנשים זה מיועד', 'וכמה עולה הסידור הגדול', 'ומה עם משלוח לאילת', 'כמה עולה', 'מה ההבדל ביניהם', 'יש משהו זול יותר לילדים', 'לילדים'])
+    assert.equal(count(question), 5, question)
+  assert.equal(count('מתנה לבר מצווה', 'לאיזה גיל?'), 5, 'an answer to the assistant')
+  const [first, reply] = context.selectContext([{ role: 'user', content: 'א' }, { role: 'assistant', content: 'ב'.repeat(3000) }, { role: 'user', content: 'ומה עוד' }])
+  assert.deepEqual([first.role, reply.content.length], ['user', 701])
+
+  const { send, calls } = route({ create: answer('תשובה') })
+  await send({ messages: chat('האם יש ספר מתנה מיוחד לחתן ולכלה') })
+  assert.equal(calls[0].messages.length, 1)
+})
+
+test('the provider and model are never named in what the assistant knows', () => {
+  const { base } = about('לאן עוברות השאלות')
+  assert.match(base, /ספק בינה מלאכותית חיצוני/)
+  assert.doesNotMatch(base + prompt.ASSISTANT_INSTRUCTIONS + prompt.REFUSAL_REPLY, /anthropic|claude|haiku|אנתרופיק|קלוד/i)
 })

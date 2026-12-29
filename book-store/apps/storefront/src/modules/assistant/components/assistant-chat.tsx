@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react"
 import { useAssistantChat } from "../hooks/use-assistant-chat"
 import LocalizedClientLink from "@modules/common/components/localized-client-link"
 import { splitReply } from "../lib/reply"
+import CopyableEmail from "./copyable-email"
 import { useDraggableLauncher } from "../hooks/use-draggable-launcher"
 
 const LAUNCHER_SEEN_KEY = "aharon-launcher-seen"
@@ -133,6 +134,8 @@ export default function AssistantChat() {
                       <span dir="auto">
                         {message.role === "user" ? message.content : splitReply(message.content).map((part, index) => part.href ? (
                           <LocalizedClientLink key={index} href={part.href} onClick={() => setOpen(false)} className="font-semibold text-[#7b3f1f] underline underline-offset-4">{part.text}</LocalizedClientLink>
+                        ) : part.email ? <CopyableEmail key={index} email={part.text} /> : part.phone ? (
+                          <a key={index} href={`tel:${part.text.replace(/\D/g, "")}`} className="whitespace-nowrap font-semibold text-[#7b3f1f] underline underline-offset-4"><bdi>{part.text}</bdi></a>
                         ) : part.text)}
                       </span>
                     </div>

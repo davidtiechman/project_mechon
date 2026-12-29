@@ -1,6 +1,10 @@
 import type { HttpTypes } from "@medusajs/types"
 import type { ContentItem, FaqItem } from "@lib/data/site-content"
 import { getPricesForVariant } from "@lib/util/get-product-price"
+import { getInstituteProject } from "@lib/data/institute-projects"
+import { updatePublicContactRows } from "@lib/contact-details"
+import { brandProductTags } from "@lib/util/brand-tags"
+import { siteGuide, SITE_GUIDE_PATHS } from "./site-guide"
 import { createSearch, type Searchable } from "./search"
 
 export type KnowledgeSource = {
@@ -10,7 +14,11 @@ export type KnowledgeSource = {
   brands: ContentItem[]
   articles: ContentItem[]
   contact: { phone: string; email: string; fax: string }
+  accessibility: { name: string; phone: string; email: string }
+  hasCatalog: boolean
 }
+
+type PhoneSource = Pick<KnowledgeSource, "contact" | "accessibility" | "faq">
 
 export type Knowledge = {
   /** The same for every question, so the provider can cache it. */
@@ -24,13 +32,13 @@ type Message = { role: "user" | "assistant"; content: string }
 
 // Prompts above 100K tokens cost five times more, and Hebrew uses many tokens
 // per character, so both parts together stay well below that.
-const MAX_BASE = 50_000
-const MAX_RELEVANT = 22_000
-const MAX_INTRO = 22_000
+const MAX_BASE = 60_000
+const MAX_RELEVANT = 18_000
+const MAX_INTRO = 38_000
 const SNIPPET_LIMITS = [220, 100, 0]
-const PAGE_LIMIT = 6_000
+const PAGE_LIMIT = 10_000
 const PASSAGE_LENGTH = 1_200
-const POLICY_SLUGS = ["shipping", "cancellations", "terms", "contact", "about"]
+const POLICY_SLUGS = ["shipping", "cancellations", "terms", "privacy", "accessibility", "contact", "about"]
 // Legacy page slugs are shown to visitors under these merged addresses.
 const PAGE_PATHS: Record<string, string> = {
   shipping: "/pages/shipping-returns",
@@ -106,7 +114,9 @@ function describeProduct(product: HttpTypes.StoreProduct): string {
 
 function listProduct(product: HttpTypes.StoreProduct, snippet: number): string {
   const variants = (product.variants || []).map(variantFacts)
-  const prices = Array.from(new Set(variants.map(({ price }) => price).filter(Boolean)))
+  const prices = Array.from(new Set(variants.flatMap(({ name, price }) =>
+    price ? [variants.length > 1 && name ? `${name} ${price}` : price] : []
+  )))
   return [
     `- ${product.title}`,
     `/products/${product.handle}`,
@@ -137,22 +147,49 @@ function passages(text: string): string[] {
   return result
 }
 
+/** The same membership rule as the series pages (lib/data/brand-products.ts). */
+function brandBooks(brand: ContentItem, products: HttpTypes.StoreProduct[]) {
+  const tags = brandProductTags[(brand.title || brand.name || "").trim()]
+  if (tags) return products.filter((product) => product.tags?.some(({ value }) => tags.includes(value)))
+  if (brand.products?.length) {
+    const linked = new Set(brand.products.map(({ id }) => id))
+    return products.filter(({ id }) => linked.has(id))
+  }
+  const category = getInstituteProject(brand.slug || "")?.categoryHandle
+  return category
+    ? products.filter((product) => product.categories?.some(({ handle }) => handle === category))
+    : []
+}
+
 function buildBase(source: KnowledgeSource, paths: Set<string>): string {
-  const { contact } = source
+  const { contact, accessibility } = source
   const sections = [
-    `## יצירת קשר\nטלפון: ${contact.phone}\nדוא״ל: ${contact.email}\nפקס: ${contact.fax}\nטופס פנייה: /pages/contact`,
+    `## יצירת קשר\nטלפון: ${contact.phone}\nדוא״ל: ${contact.email}\nפקס: ${contact.fax}\nטופס פנייה: /pages/contact\nרכז הנגישות: ${accessibility.name}, טלפון ${accessibility.phone}, דוא״ל ${accessibility.email}`,
+    siteGuide(source.hasCatalog),
   ]
   for (const page of source.pages) {
     if (!page.slug || !POLICY_SLUGS.includes(page.slug)) continue
-    const content = toPlainText(page.content, PAGE_LIMIT)
+    const content = fixPhones(
+      // The site shows these pages with the current contact details filled in.
+      toPlainText(updatePublicContactRows(page.content || "", page.slug === "accessibility"), PAGE_LIMIT),
+      source
+    )
     if (!content) continue
     paths.add(pagePath(page.slug))
     sections.push(`## עמוד: ${page.title}\nכתובת: ${pagePath(page.slug)}\n${content}`)
   }
   const brands = source.brands.map((brand) => {
     if (brand.slug) paths.add(`/brands/${brand.slug}`)
-    const about = toPlainText(brand.short_description || brand.excerpt, 300)
-    return `- ${brand.name || brand.title}${brand.slug ? ` | /brands/${brand.slug}` : ""}${about ? ` | ${about}` : ""}`
+    const about = toPlainText(brand.short_description || brand.excerpt || brand.content, 400)
+    const books = brandBooks(brand, source.products)
+    return [
+      `- ${brand.title || brand.name}`,
+      brand.slug ? `/brands/${brand.slug}` : "",
+      about,
+      books.length
+        ? `ספרים: ${books.slice(0, 12).map(({ title }) => title).join(", ")}${books.length > 12 ? ` ועוד ${books.length - 12}` : ""}`
+        : "עדיין אין בסדרה ספרים באתר",
+    ].filter(Boolean).join(" | ")
   })
   if (brands.length) sections.push(`## סדרות ומדורים\n${brands.join("\n")}`)
 
@@ -232,7 +269,7 @@ export function buildKnowledge(
   source: KnowledgeSource,
   messages: readonly Message[]
 ): Knowledge {
-  const paths = new Set(["/store", "/pages/contact"])
+  const paths = new Set(SITE_GUIDE_PATHS)
   return {
     paths,
     base: buildBase(source, paths),
@@ -240,12 +277,47 @@ export function buildKnowledge(
   }
 }
 
-/** Keep links to pages that really exist; turn every other link into plain text. */
-export function cleanReply(reply: string, paths: ReadonlySet<string>): string {
-  return reply
-    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (link, label: string, path: string) =>
-      paths.has(path) ? link : label
+const PHONE_NUMBER = /(?<![\d-])(?:0\d{1,2}|1-?[78]00)[-\s]?\d{3}[-\s]?\d{3,4}(?![\d-])/g
+const digits = (text: string) => text.replace(/\D/g, "")
+
+/**
+ * Replace every phone number except the institute's own. Old CMS text can hold
+ * an outdated number, and a model can invent one; neither may reach a visitor.
+ */
+function fixPhones(text: string, source: PhoneSource): string {
+  const { phone, fax } = source.contact
+  const known = new Set([phone, fax, source.accessibility.phone].map(digits))
+  // Numbers the shop wrote in its own FAQ are intended for visitors.
+  for (const { answer } of source.faq)
+    for (const number of toPlainText(answer).match(PHONE_NUMBER) || []) known.add(digits(number))
+  return text.replace(PHONE_NUMBER, (number) => (known.has(digits(number)) ? number : phone))
+}
+
+const decoded = (path: string) => {
+  try {
+    return decodeURI(path)
+  } catch {
+    return path
+  }
+}
+
+/**
+ * Prepare a model reply for the chat, which shows text and [label](path) links.
+ * Links to pages that do not exist become plain text.
+ */
+export function cleanReply(
+  reply: string,
+  paths: ReadonlySet<string>,
+  source: PhoneSource
+): string {
+  const text = reply
+    .replace(/<a\b[^>]*?href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (_link, label: string, path: string) =>
+      paths.has(decoded(path)) ? `[${label}](${decoded(path)})` : label
     )
     .replace(/\*\*([^*\n]+)\*\*/g, "$1")
     .trim()
+  return fixPhones(text, source)
 }
