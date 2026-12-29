@@ -6,6 +6,7 @@ import { getQuickReply } from "@lib/assistant/quick-reply"
 import { createUsageLimiter } from "@lib/assistant/usage-limit"
 import { accessibilityContact, contactDetails } from "@lib/contact-details"
 import { listAllProducts } from "@lib/data/products"
+import { listRegions } from "@lib/data/regions"
 import { getActiveCatalog, listAllArticles, listContent, listFaq } from "@lib/data/site-content"
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
@@ -45,7 +46,7 @@ const visitorAddress = (request: NextRequest) =>
   "unknown"
 
 async function loadSource() {
-  const [products, faq, pages, brands, articles, catalog] = await Promise.all([
+  const [products, faq, pages, brands, articles, catalog, regions] = await Promise.all([
     listAllProducts({
       countryCode: process.env.NEXT_PUBLIC_DEFAULT_REGION || "il",
     }),
@@ -54,8 +55,12 @@ async function loadSource() {
     listContent("brands"),
     listAllArticles(),
     getActiveCatalog(),
+    listRegions().catch(() => []),
   ])
-  return { products, faq, pages, brands, articles, contact: contactDetails, accessibility: accessibilityContact, hasCatalog: Boolean(catalog) }
+  const names = new Intl.DisplayNames(["he"], { type: "region" })
+  const countries = regions.flatMap((region) => region.countries || [])
+    .flatMap(({ iso_2 }) => (iso_2 ? [names.of(iso_2.toUpperCase()) || iso_2] : []))
+  return { products, faq, pages, brands, articles, contact: contactDetails, accessibility: accessibilityContact, hasCatalog: Boolean(catalog), countries }
 }
 
 export async function POST(request: NextRequest) {

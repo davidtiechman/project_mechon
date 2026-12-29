@@ -31,7 +31,7 @@ const context = load('lib/assistant/context.ts', { './words': wordTools })
 const prompt = load('lib/assistant/prompt.ts')
 const contact = { phone: '02-1', email: 'a@b.test', fax: '02-2' }
 const book = (fields = {}) => ({ id: 'p1', title: 'סידור', handle: 'siddur', description: 'נוסח ספרד', variants: [{ title: 'רגיל', price: price(36, 40), manage_inventory: true, inventory_quantity: 2 }], ...fields })
-const source = (fields = {}) => ({ products: [book()], faq: [], pages: [], brands: [], articles: [], contact, accessibility, hasCatalog: false, ...fields })
+const source = (fields = {}) => ({ products: [book()], faq: [], pages: [], brands: [], articles: [], contact, accessibility, hasCatalog: false, countries: ['ישראל'], ...fields })
 
 const about = (content, fields, earlier = []) => knowledge.buildKnowledge(source(fields), [...earlier, { role: 'user', content }])
 
@@ -135,6 +135,7 @@ function route({ env = { ANTHROPIC_API_KEY: 'test' }, create } = {}) {
     '@lib/contact-details': { contactDetails: contact, accessibilityContact: accessibility },
     '@lib/data/products': { listAllProducts: async () => [book()] },
     '@lib/data/site-content': { listContent: async () => [], listFaq: async () => [], listAllArticles: async () => [], getActiveCatalog: async () => null },
+    '@lib/data/regions': { listRegions: async () => [{ countries: [{ iso_2: 'il' }] }] },
     'next/server': { NextResponse: { json: (body, init) => ({ status: init?.status || 200, body }) } },
     zod: require('zod'),
   }, { process: { env }, console: { error: (...args) => logs.push(JSON.stringify(args)) } })
@@ -316,4 +317,19 @@ test('the provider and model are never named in what the assistant knows', () =>
   const { base } = about('לאן עוברות השאלות')
   assert.match(base, /ספק בינה מלאכותית חיצוני/)
   assert.doesNotMatch(base + prompt.ASSISTANT_INSTRUCTIONS + prompt.REFUSAL_REPLY, /anthropic|claude|haiku|אנתרופיק|קלוד/i)
+})
+
+test('faults from a real chat: inner notes, lost context and shipping abroad', async () => {
+  const clean = (text) => knowledge.cleanReply(text, new Set(), source())
+  assert.equal(clean('המשתמש מבקש "נוסח לבעלים" בלי הקשר. צריך לבקש הבהרה.\n\nלמה הכוונה ב"נוסח"?'), 'למה הכוונה ב"נוסח"?')
+  assert.match(clean('המשתמש שואל על מחיר. צריך לענות.'), /^לא הבנתי/)
+  assert.equal(clean('הלקוח משלם בקופה.\n\nתודה'), 'הלקוח משלם בקופה.\n\nתודה')
+
+  const size = (content) => context.selectContext([{ role: 'user', content: 'מי הבעלים' }, { role: 'assistant', content: 'מעשה רוקח.' }, { role: 'user', content }]).length
+  for (const question of ['תכין לי נוסח לשאלה הנ״ל', 'תכין לי נוסח לבעלים', 'היית אמור לדעת זאת', 'בדרך כלל זה עולה או לא']) assert.equal(size(question), 3, question)
+  for (const question of ['האם אפשר לעשות משלוח לחו״ל', 'מה המפתח של אתר הספרים הזמין']) assert.equal(size(question), 1, question)
+
+  const { send, calls } = route({ create: answer('תשובה') })
+  await send(ask('האם אפשר לעשות משלוח לחו״ל'))
+  assert.match(calls[0].system[1].text, /כתובת בישראל בלבד/)
 })
