@@ -31,7 +31,18 @@ export const getHomeContent = () => getContent<HomeContent>("/home")
 export const getBanners = async (placement: ContentBanner["placement"]) => (await getContent<{ items: ContentBanner[] }>(`/banners?placement=${placement}&limit=20`))?.items || []
 export const getAdvertisements = async () => (await getContent<{ items: ContentAdvertisement[] }>("/advertisements?limit=20"))?.items || []
 export const listContent = async (entity: "pages" | "brands" | "articles") => (await getContent<{ items: ContentItem[] }>(`/${entity}?limit=100`))?.items || []
-export const listFaq = async () => (await getContent<{ items: FaqItem[] }>("/faq?limit=100"))?.items || []
+// The backend returns at most 100 items at a time.
+async function listEvery<T>(entity: string): Promise<T[]> {
+  const items: T[] = []
+  for (let offset = 0; offset < 2_000; offset += 100) {
+    const page = (await getContent<{ items: T[] }>(`/${entity}?limit=100&offset=${offset}`))?.items || []
+    items.push(...page)
+    if (page.length < 100) break
+  }
+  return items
+}
+export const listFaq = () => listEvery<FaqItem>("faq")
+export const listAllArticles = () => listEvery<ContentItem>("articles")
 export const getContentItem = async (entity: "pages" | "brands" | "articles", slug: string) => (await getContent<{ item: ContentItem }>(`/${entity}/${encodeURIComponent(slug)}`))?.item || null
 export async function getActiveCatalog(): Promise<ActiveCatalog | null> {
   return measurePerformance("catalog.total", async () => {

@@ -1,28 +1,43 @@
 import type { HttpTypes } from "@medusajs/types"
 import type { ContentItem, FaqItem } from "@lib/data/site-content"
 import { getPricesForVariant } from "@lib/util/get-product-price"
+import { createSearch, type Searchable } from "./search"
 
 export type KnowledgeSource = {
   products: HttpTypes.StoreProduct[]
   faq: FaqItem[]
   pages: ContentItem[]
   brands: ContentItem[]
+  articles: ContentItem[]
   contact: { phone: string; email: string; fax: string }
 }
 
-export type Knowledge = { text: string; paths: Set<string> }
+export type Knowledge = {
+  /** The same for every question, so the provider can cache it. */
+  base: string
+  /** Full details of what this conversation is about. */
+  relevant: string
+  paths: Set<string>
+}
+
+type Message = { role: "user" | "assistant"; content: string }
 
 // Prompts above 100K tokens cost five times more, and Hebrew uses many tokens
-// per character, so the whole text stays well below that.
-const MAX_CHARACTERS = 90_000
-const DESCRIPTION_LIMITS = [2_000, 600, 150, 0]
-const PAGE_LIMIT = 8_000
-const PAGE_SLUGS = ["shipping", "cancellations", "terms", "contact", "about"]
+// per character, so both parts together stay well below that.
+const MAX_BASE = 50_000
+const MAX_RELEVANT = 22_000
+const MAX_INTRO = 22_000
+const SNIPPET_LIMITS = [220, 100, 0]
+const PAGE_LIMIT = 6_000
+const PASSAGE_LENGTH = 1_200
+const POLICY_SLUGS = ["shipping", "cancellations", "terms", "contact", "about"]
 // Legacy page slugs are shown to visitors under these merged addresses.
 const PAGE_PATHS: Record<string, string> = {
   shipping: "/pages/shipping-returns",
   cancellations: "/pages/shipping-returns",
   terms: "/pages/terms-of-purchase",
+  privacy: "/pages/privacy-accessibility",
+  accessibility: "/pages/privacy-accessibility",
 }
 
 const ENTITIES: Record<string, string> = {
@@ -73,69 +88,155 @@ function describeVariant(variant: HttpTypes.StoreProductVariant): string {
   ].filter(Boolean).join(" | ")
 }
 
-function describeProduct(product: HttpTypes.StoreProduct, limit: number): string {
-  const description = limit ? toPlainText(product.description, limit) : ""
+const categoryNames = (product: HttpTypes.StoreProduct) =>
+  (product.categories || []).map(({ name }) => name).join(", ")
+
+function describeProduct(product: HttpTypes.StoreProduct): string {
+  const description = toPlainText(product.description, 2_500)
+  const categories = categoryNames(product)
   return [
-    `### ${product.title}`,
+    `### ספר: ${product.title}`,
     `כתובת: /products/${product.handle}`,
     product.subtitle ? `כותרת משנה: ${product.subtitle}` : "",
-    product.categories?.length
-      ? `קטגוריות: ${product.categories.map(({ name }) => name).join(", ")}`
-      : "",
+    categories ? `קטגוריות: ${categories}` : "",
     description ? `תיאור: ${description}` : "",
     ...(product.variants || []).map((variant) => `- ${describeVariant(variant)}`),
   ].filter(Boolean).join("\n")
 }
 
-export function buildKnowledge(source: KnowledgeSource): Knowledge {
-  const paths = new Set(["/store", "/pages/contact"])
+function listProduct(product: HttpTypes.StoreProduct, snippet: number): string {
+  const variants = (product.variants || []).map(variantFacts)
+  const prices = Array.from(new Set(variants.map(({ price }) => price).filter(Boolean)))
+  return [
+    `- ${product.title}`,
+    `/products/${product.handle}`,
+    categoryNames(product),
+    prices.slice(0, 4).join(" / ") || "מחיר לא צוין",
+    variants.some(({ available }) => available) ? "" : "אזל מהמלאי",
+    snippet ? toPlainText(product.description, snippet).replace(/\n/g, " ") : "",
+  ].filter(Boolean).join(" | ")
+}
+
+const pagePath = (slug: string) => PAGE_PATHS[slug] || `/pages/${slug}`
+
+/** Split long text into passages, so one relevant paragraph is enough. */
+function passages(text: string): string[] {
+  const result: string[] = []
+  let current = ""
+  for (const line of text.split("\n")) {
+    for (let start = 0; start < line.length; start += PASSAGE_LENGTH) {
+      const piece = line.slice(start, start + PASSAGE_LENGTH)
+      if (current && current.length + piece.length > PASSAGE_LENGTH) {
+        result.push(current)
+        current = ""
+      }
+      current += `${current ? "\n" : ""}${piece}`
+    }
+  }
+  if (current) result.push(current)
+  return result
+}
+
+function buildBase(source: KnowledgeSource, paths: Set<string>): string {
   const { contact } = source
   const sections = [
     `## יצירת קשר\nטלפון: ${contact.phone}\nדוא״ל: ${contact.email}\nפקס: ${contact.fax}\nטופס פנייה: /pages/contact`,
   ]
-
-  const faq = source.faq
-    .map((item) => `שאלה: ${toPlainText(item.question)}\nתשובה: ${toPlainText(item.answer, 2_000)}`)
-  if (faq.length) sections.push(`## שאלות נפוצות\n${faq.join("\n\n")}`)
-
   for (const page of source.pages) {
-    if (!page.slug || !PAGE_SLUGS.includes(page.slug)) continue
+    if (!page.slug || !POLICY_SLUGS.includes(page.slug)) continue
     const content = toPlainText(page.content, PAGE_LIMIT)
     if (!content) continue
-    const path = PAGE_PATHS[page.slug] || `/pages/${page.slug}`
-    paths.add(path)
-    sections.push(`## עמוד: ${page.title}\nכתובת: ${path}\n${content}`)
+    paths.add(pagePath(page.slug))
+    sections.push(`## עמוד: ${page.title}\nכתובת: ${pagePath(page.slug)}\n${content}`)
   }
-
-  const brands = source.brands
-    .map((brand) => {
-      const books = (brand.products || []).map(({ title }) => title).join(", ")
-      const about = toPlainText(brand.short_description || brand.excerpt, 400)
-      return `- ${brand.name || brand.title}${about ? `: ${about}` : ""}${books ? ` (ספרים: ${books})` : ""}`
-    })
+  const brands = source.brands.map((brand) => {
+    if (brand.slug) paths.add(`/brands/${brand.slug}`)
+    const about = toPlainText(brand.short_description || brand.excerpt, 300)
+    return `- ${brand.name || brand.title}${brand.slug ? ` | /brands/${brand.slug}` : ""}${about ? ` | ${about}` : ""}`
+  })
   if (brands.length) sections.push(`## סדרות ומדורים\n${brands.join("\n")}`)
 
-  const intro = sections.join("\n\n").slice(0, MAX_CHARACTERS / 2)
-  const room = MAX_CHARACTERS - intro.length
-  let books: string[] = []
+  const intro = sections.join("\n\n").slice(0, MAX_INTRO)
+  const room = MAX_BASE - intro.length
+  let lines: string[] = []
   // Shorten descriptions before leaving any book out.
-  for (const limit of DESCRIPTION_LIMITS) {
-    books = source.products.map((product) => describeProduct(product, limit))
-    if (books.join("\n\n").length <= room) break
+  for (const limit of SNIPPET_LIMITS) {
+    lines = source.products.map((product) => listProduct(product, limit))
+    if (lines.join("\n").length <= room) break
   }
   let used = 0
-  const listed = books.filter((book) => (used += book.length + 2) <= room)
+  const listed = lines.filter((line) => (used += line.length + 1) <= room)
   source.products.slice(0, listed.length)
     .forEach(({ handle }) => paths.add(`/products/${handle}`))
+  const missing = lines.length - listed.length
+  return [
+    intro,
+    `## רשימת כל הספרים והמוצרים בחנות\n${listed.join("\n") || "אין כרגע מוצרים זמינים."}`,
+    missing ? `יש בחנות עוד ${missing} מוצרים שאינם ברשימה. לרשימה המלאה: /store` : "",
+  ].filter(Boolean).join("\n\n")
+}
 
-  const missing = books.length - listed.length
+type Entry = Searchable & { text: string; path?: string }
+
+function buildRelevant(
+  source: KnowledgeSource,
+  messages: readonly Message[],
+  paths: Set<string>
+): string {
+  const products: Entry[] = source.products.map((product) => ({
+    title: product.title,
+    topics: `${categoryNames(product)} ${product.subtitle || ""} ${(product.tags || []).map(({ value }) => value).join(" ")}`,
+    body: toPlainText(product.description),
+    text: describeProduct(product),
+    path: `/products/${product.handle}`,
+  }))
+  const faq: Entry[] = source.faq.map((item) => {
+    const question = toPlainText(item.question)
+    const answer = toPlainText(item.answer, 2_000)
+    return { title: question, body: answer, text: `### שאלה נפוצה: ${question}\nתשובה: ${answer}` }
+  })
+  const reading: Entry[] = [
+    ...source.articles.map((item) => ({ item, kind: "מאמר", path: `/articles/${item.slug}` })),
+    ...source.pages
+      .filter(({ slug }) => slug && !POLICY_SLUGS.includes(slug))
+      .map((item) => ({ item, kind: "עמוד", path: pagePath(item.slug!) })),
+  ].flatMap(({ item, kind, path }) =>
+    item.slug
+      ? passages(toPlainText(item.content) || toPlainText(item.excerpt)).map((body) => ({
+          title: item.title || "",
+          topics: toPlainText(item.excerpt),
+          body,
+          path,
+          text: `### קטע מתוך ${kind}: ${item.title}\nכתובת: ${path}\n${body}`,
+        }))
+      : []
+  )
+
+  const search = createSearch([products, faq, reading], messages)
+  const found = [
+    ...search(faq, 6),
+    ...search(products, 6),
+    ...search(reading, 5),
+  ]
+  let used = 0
+  const kept = found.filter(({ text }) => {
+    if (used + text.length > MAX_RELEVANT) return false
+    used += text.length + 2
+    return true
+  })
+  kept.forEach(({ path }) => path && paths.add(path))
+  return kept.map(({ text }) => text).join("\n\n")
+}
+
+export function buildKnowledge(
+  source: KnowledgeSource,
+  messages: readonly Message[]
+): Knowledge {
+  const paths = new Set(["/store", "/pages/contact"])
   return {
     paths,
-    text: [
-      intro,
-      `## ספרים ומוצרים בחנות\n${listed.join("\n\n") || "אין כרגע מוצרים זמינים."}`,
-      missing ? `יש בחנות עוד ${missing} מוצרים שאינם מפורטים כאן. לרשימה המלאה: /store` : "",
-    ].filter(Boolean).join("\n\n"),
+    base: buildBase(source, paths),
+    relevant: buildRelevant(source, messages, paths),
   }
 }
 

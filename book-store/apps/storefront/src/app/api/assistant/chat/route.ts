@@ -5,7 +5,7 @@ import { getQuickReply } from "@lib/assistant/quick-reply"
 import { createUsageLimiter } from "@lib/assistant/usage-limit"
 import { contactDetails } from "@lib/contact-details"
 import { listAllProducts } from "@lib/data/products"
-import { listContent, listFaq } from "@lib/data/site-content"
+import { listAllArticles, listContent, listFaq } from "@lib/data/site-content"
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 
@@ -44,15 +44,16 @@ const visitorAddress = (request: NextRequest) =>
   "unknown"
 
 async function loadSource() {
-  const [products, faq, pages, brands] = await Promise.all([
+  const [products, faq, pages, brands, articles] = await Promise.all([
     listAllProducts({
       countryCode: process.env.NEXT_PUBLIC_DEFAULT_REGION || "il",
     }),
     listFaq(),
     listContent("pages"),
     listContent("brands"),
+    listAllArticles(),
   ])
-  return { products, faq, pages, brands, contact: contactDetails }
+  return { products, faq, pages, brands, articles, contact: contactDetails }
 }
 
 export async function POST(request: NextRequest) {
@@ -86,7 +87,7 @@ export async function POST(request: NextRequest) {
     if (!usage.allowModel())
       return failure(429, "daily_limit", `אהרן ענה היום להרבה פניות ויחזור מחר. בינתיים אפשר להתקשר: ${contactDetails.phone}`)
 
-    const knowledge = buildKnowledge(source)
+    const knowledge = buildKnowledge(source, parsed.data.messages)
     const client = new Anthropic({ apiKey, timeout: 25_000, maxRetries: 1 })
     const response = await client.messages.create(
       {
@@ -98,8 +99,12 @@ export async function POST(request: NextRequest) {
           { type: "text", text: ASSISTANT_INSTRUCTIONS },
           {
             type: "text",
-            text: `<site_information>\n${knowledge.text}\n</site_information>`,
+            text: `<site_information>\n${knowledge.base}\n</site_information>`,
             cache_control: { type: "ephemeral" },
+          },
+          {
+            type: "text",
+            text: `<relevant_information>\n${knowledge.relevant || "לא נמצא פירוט נוסף."}\n</relevant_information>`,
           },
         ],
         messages: parsed.data.messages,

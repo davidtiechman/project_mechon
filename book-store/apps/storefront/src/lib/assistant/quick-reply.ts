@@ -1,6 +1,7 @@
 import type { HttpTypes } from "@medusajs/types"
 import type { FaqItem } from "@lib/data/site-content"
 import { toPlainText, variantFacts } from "./knowledge"
+import { FILLER, QUESTION_WORDS, forms, sameWord, tokenize, words } from "./words"
 
 export type QuickReplySource = {
   products: HttpTypes.StoreProduct[]
@@ -18,16 +19,10 @@ type Message = { role: "user" | "assistant"; content: string }
  * question goes to Claude. When in doubt, add nothing here and let Claude answer.
  */
 
-const words = (text: string) => new Set(text.split(" "))
-
 const GREETING = words("שלום היי הי הלו אהלן בוקר ערב צהריים טוב טובים שלומך נשמע")
 const GREETING_KEYS = words("שלום היי הי הלו אהלן בוקר ערב צהריים שלומך נשמע")
 const THANKS = words("תודה רבה המון מאוד תודות יישר כוח כח עזרת עזרה")
 const THANKS_KEYS = words("תודה תודות יישר")
-const FILLER = words(
-  "אהרן הידען מה מהו מהי את אתה אתם שלכם שלך של לי אני אנחנו אפשר אשמח רוצה רציתי צריך לדעת לקבל לשאול תן תני בבקשה נא יש לכם האם זה הוא היא עם על גם ספר ספרים מכון חנות אתר"
-)
-const QUESTION_WORDS = words("כמה מתי איפה היכן איך כיצד למה מדוע מי איזה איזו")
 const PRICE = words("עולה עולים מחיר מחירו עלות")
 const STOCK = words("מלאי זמין זמינה קיים להשיג")
 
@@ -41,26 +36,6 @@ const ORDER = words("הזמנה הזמנתי שלי מצב סטטוס לבדוק
 const ORDER_KEYS = words("הזמנה הזמנתי")
 const ORDER_STATUS = words("מצב סטטוס לעקוב מעקב איפה היכן")
 const IDENTITY = words("בוט רובוט מחשב אדם אנושי אמיתי בינה מלאכותית")
-
-function tokenize(text: string): string[] {
-  return text
-    .normalize("NFKC")
-    .replace(/[\u0591-\u05c7]/g, "")
-    .replace(/["'׳״`]/g, "")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean)
-}
-
-/** The word itself, and without up to two attached letters such as ה, ב or של. */
-function forms(word: string): string[] {
-  const result = [word]
-  for (let cut = 1; cut <= 2; cut++) {
-    if (!/^[והבלמשכ]+$/.test(word.slice(0, cut)) || word.length - cut < 3) break
-    result.push(word.slice(cut))
-  }
-  return result
-}
 
 /** One missing, extra, wrong or swapped letter. */
 function isTypo(a: string, b: string): boolean {
@@ -90,9 +65,6 @@ function has(vocabulary: ReadonlySet<string>, word: string): boolean {
       Array.from(vocabulary).some((known) => known.length >= 5 && isTypo(form, known))
   )
 }
-
-const sameWord = (a: string, b: string) =>
-  forms(a).includes(b) || forms(b).includes(a)
 
 function answerFromFaq(tokens: string[], faq: FaqItem[]): string | null {
   const isQuestionWord = (word: string) => QUESTION_WORDS.has(word)

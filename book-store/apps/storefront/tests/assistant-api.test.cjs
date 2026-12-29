@@ -20,48 +20,73 @@ function load(file, dependencies = {}, globals = {}) {
 }
 
 const price = (amount, original = amount) => ({ calculated_price: `₪${amount}`, calculated_price_number: amount, original_price: `₪${original}`, original_price_number: original })
-const knowledge = load('lib/assistant/knowledge.ts', { '@lib/util/get-product-price': { getPricesForVariant: (variant) => variant.price || null } })
+const wordTools = load('lib/assistant/words.ts')
+const search = load('lib/assistant/search.ts', { './words': wordTools })
+const knowledge = load('lib/assistant/knowledge.ts', { './search': search, '@lib/util/get-product-price': { getPricesForVariant: (variant) => variant.price || null } })
 const limits = load('lib/assistant/usage-limit.ts')
-const quick = load('lib/assistant/quick-reply.ts', { './knowledge': knowledge })
+const quick = load('lib/assistant/quick-reply.ts', { './knowledge': knowledge, './words': wordTools })
 const prompt = load('lib/assistant/prompt.ts')
 const contact = { phone: '02-1', email: 'a@b.test', fax: '02-2' }
 const book = (fields = {}) => ({ id: 'p1', title: 'סידור', handle: 'siddur', description: 'נוסח ספרד', variants: [{ title: 'רגיל', price: price(36, 40), manage_inventory: true, inventory_quantity: 2 }], ...fields })
-const source = (fields = {}) => ({ products: [book()], faq: [], pages: [], brands: [], contact, ...fields })
+const source = (fields = {}) => ({ products: [book()], faq: [], pages: [], brands: [], articles: [], contact, ...fields })
 
-test('knowledge lists price, sale, stock and address of each book', () => {
-  const { text, paths } = knowledge.buildKnowledge(source({ products: [
-    book(),
-    book({ handle: 'kinot', title: 'קינות', variants: [{ title: 'x', manage_inventory: true, inventory_quantity: 0 }] }),
+const about = (content, fields, earlier = []) => knowledge.buildKnowledge(source(fields), [...earlier, { role: 'user', content }])
+
+test('every book is listed with price and address, and the asked one in full', () => {
+  const { base, relevant, paths } = about('ספרו לי על הסידורים', { products: [
+    book({ description: `נוסח ספרד ${'א'.repeat(400)} סוף` }),
+    book({ handle: 'kinot', title: 'קינות', description: '', variants: [{ title: 'x', manage_inventory: true, inventory_quantity: 0 }] }),
     book({ handle: 'zmirot', title: 'זמירות', variants: [{ title: 'x', manage_inventory: true, inventory_quantity: 0, allow_backorder: true, price: price(5) }] }),
-  ] }))
-  assert.match(text, /### סידור\nכתובת: \/products\/siddur\nתיאור: נוסח ספרד\n- רגיל \| מחיר: ₪36 \| לפני הנחה: ₪40 \| זמין להזמנה/)
-  assert.match(text, /### קינות[\s\S]*מחיר: לא צוין \| אזל מהמלאי/)
-  assert.match(text, /### זמירות[\s\S]*מחיר: ₪5 \| זמין להזמנה/)
+  ] })
+  assert.match(base, /- סידור \| \/products\/siddur \| ₪36 \| נוסח ספרד/)
+  assert.match(base, /- קינות \| \/products\/kinot \| מחיר לא צוין \| אזל מהמלאי/)
+  assert.match(base, /- זמירות \| \/products\/zmirot \| ₪5 \| נוסח/)
+  assert.match(relevant, /### ספר: סידור[\s\S]* סוף\n- רגיל \| מחיר: ₪36 \| לפני הנחה: ₪40 \| זמין להזמנה/)
+  assert.doesNotMatch(relevant, /קינות|זמירות/)
   assert.ok(paths.has('/products/kinot'))
 })
 
-test('knowledge includes FAQ and policy pages, without unfinished CMS text', () => {
-  const { text, paths } = knowledge.buildKnowledge(source({
-    faq: [{ question: 'יש איסוף?', answer: '<p>כן &amp; בתיאום</p>' }],
-    pages: [
-      { slug: 'shipping', title: 'משלוחים', content: '<h2>זמנים</h2><p>[יש להשלים זמני אספקה]</p>' },
-      { slug: 'private-draft', title: 'אחר', content: 'סוד' },
-    ],
-  }))
-  assert.match(text, /שאלה: יש איסוף\?\nתשובה: כן & בתיאום/)
-  assert.match(text, /כתובת: \/pages\/shipping-returns\nזמנים\n\(לא צוין\)/)
-  assert.doesNotMatch(text, /יש להשלים|סוד/)
+test('policy pages are always included, without unfinished CMS text', () => {
+  const { base, paths } = about('שלום', { pages: [{ slug: 'shipping', title: 'משלוחים', content: '<h2>זמנים</h2><p>[יש להשלים זמני אספקה]</p>' }] })
+  assert.match(base, /כתובת: \/pages\/shipping-returns\nזמנים\n\(לא צוין\)/)
+  assert.doesNotMatch(base, /יש להשלים/)
   assert.ok(paths.has('/pages/shipping-returns'))
 })
 
-test('a large catalogue stays within the size limit by shortening descriptions first', () => {
-  const many = (count) => Array.from({ length: count }, (_, i) => book({ handle: `b${i}`, title: `ספר ${i}`, description: 'א'.repeat(3000) }))
-  const medium = knowledge.buildKnowledge(source({ products: many(200) }))
-  assert.ok(medium.text.length < 91_000)
-  assert.ok(medium.paths.has('/products/b199'))
-  const huge = knowledge.buildKnowledge(source({ products: many(3000) }))
-  assert.ok(huge.text.length < 91_000)
-  assert.match(huge.text, /יש בחנות עוד \d+ מוצרים/)
+// A site with far more content than today.
+const letters = 'אבגדהוזחטיכלמנסעפצקרשת'
+const name = (i) => [0, 1, 2, 3, 4].map((n) => letters[(i * (n * 2 + 3) + n * 5 + Math.floor(i / 22) * (n + 1)) % 22]).join('')
+const large = (count) => ({
+  products: Array.from({ length: count }, (_, i) => book({ title: `ביאורי ${name(i)} ${i}`, handle: `b${i}`, description: `${i === 87 ? 'מתנה נאה לחתן בר מצווה. ' : ''}${'תיאור כללי של הספר ותוכנו. '.repeat(60)}` })),
+  faq: Array.from({ length: 150 }, (_, i) => ({ question: i === 140 ? 'האם אפשר לקבל הקדשה אישית?' : `שאלה בנושא ${name(i)} ${i}`, answer: i === 140 ? 'כן, בתיאום מראש.' : 'תשובה כללית. '.repeat(20) })),
+  articles: Array.from({ length: 80 }, (_, i) => ({ slug: `a${i}`, title: `מאמר ${i}`, content: `<p>${'דברי פתיחה כלליים. '.repeat(150)}</p>${i === 33 ? '<p>תולדות הדפוס בירושלים ומכונות הדפוס הראשונות.</p>' : ''}<p>${'דברי סיום כלליים. '.repeat(150)}</p>` })),
+})
+
+test('with much content, only relevant details are sent and nothing is dropped from the list', () => {
+  const content = large(150)
+  const start = performance.now()
+  const gift = about('מחפש מתנה לבר מצווה', content)
+  const elapsed = performance.now() - start
+  assert.match(gift.relevant, /### ספר: ביאורי \S+ 87\n/)
+  assert.match(gift.base, /\/products\/b149 /)
+  assert.match(about('אפשר הקדשה?', content).relevant, /### שאלה נפוצה: האם אפשר לקבל הקדשה אישית\?\nתשובה: כן/)
+  const history = about('יש משהו על תולדות הדפוס?', content)
+  assert.match(history.relevant, /קטע מתוך מאמר: מאמר 33\nכתובת: \/articles\/a33\n[\s\S]*מכונות הדפוס/)
+  assert.ok(history.paths.has('/articles/a33'))
+  assert.equal(gift.base, history.base, 'the cached part must not depend on the question')
+  for (const { base, relevant } of [gift, history, about('ביאורי תיאור כללי דברי תשובה', large(1000))]) {
+    assert.ok(base.length <= 50_200, `base ${base.length}`)
+    assert.ok(relevant.length <= 22_100, `relevant ${relevant.length}`)
+  }
+  assert.ok(elapsed < 2000, `took ${elapsed}ms`)
+  console.log(`# 150 books: base ${gift.base.length}, relevant ${gift.relevant.length} characters, ${Math.round(elapsed)} ms`)
+})
+
+test('a follow-up question keeps the book linked in the last answer', () => {
+  const { relevant } = about('ומה עם הגדול?', large(150), [
+    { role: 'user', content: 'משהו' }, { role: 'assistant', content: 'מומלץ [הספר](/products/b42)' },
+  ])
+  assert.match(relevant, /\/products\/b42\n/)
 })
 
 test('links to unknown pages become plain text', () => {
@@ -91,7 +116,7 @@ function route({ env = { ANTHROPIC_API_KEY: 'test' }, create } = {}) {
     '@lib/assistant/knowledge': knowledge, '@lib/assistant/prompt': prompt, '@lib/assistant/usage-limit': limits, '@lib/assistant/quick-reply': quick,
     '@lib/contact-details': { contactDetails: contact },
     '@lib/data/products': { listAllProducts: async () => [book()] },
-    '@lib/data/site-content': { listContent: async () => [], listFaq: async () => [] },
+    '@lib/data/site-content': { listContent: async () => [], listFaq: async () => [], listAllArticles: async () => [] },
     'next/server': { NextResponse: { json: (body, init) => ({ status: init?.status || 200, body }) } },
     zod: require('zod'),
   }, { process: { env }, console: { error: (...args) => logs.push(JSON.stringify(args)) } })
@@ -111,6 +136,8 @@ test('the route answers from site information and removes invented links', async
   assert.equal(response.body.reply, 'מומלץ [סידור](/products/siddur) או אחר')
   assert.equal(calls[0].model, 'claude-haiku-5-5')
   assert.match(calls[0].system[1].text, /<site_information>[\s\S]*סידור/)
+  assert.equal(calls[0].system[1].cache_control.type, 'ephemeral')
+  assert.match(calls[0].system[2].text, /<relevant_information>/)
   assert.equal(calls[0].messages.length, 1)
 })
 
