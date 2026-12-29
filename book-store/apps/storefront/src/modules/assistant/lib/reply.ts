@@ -14,7 +14,7 @@ export type VisitorError = Error & { visitorMessage?: string }
 
 // Shown until ANTHROPIC_API_KEY is set, for questions that need the model.
 export const PLACEHOLDER_REPLY =
-  "שלום! אני אהרן הידען. השירות עדיין בהקמה ובעז״ה אהיה זמין כאן בקרוב כדי לעזור לכם למצוא ספרים ולקבל מידע על החנות."
+  "על השאלה הזאת עדיין אין לי תשובה. אפשר לכתוב לי שם של ספר ולשאול על המחיר, או לפנות אלינו דרך [טופס הפנייה](/pages/contact)."
 
 // These match the limits of /api/assistant/chat.
 const MAX_HISTORY = 12

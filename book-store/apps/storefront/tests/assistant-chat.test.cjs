@@ -38,7 +38,7 @@ function hook(provider) {
   }
 }
 
-const expected = 'שלום! אני אהרן הידען. השירות עדיין בהקמה ובעז״ה אהיה זמין כאן בקרוב כדי לעזור לכם למצוא ספרים ולקבל מידע על החנות.'
+const expected = 'על השאלה הזאת עדיין אין לי תשובה. אפשר לכתוב לי שם של ספר ולשאול על המחיר, או לפנות אלינו דרך [טופס הפנייה](/pages/contact).'
 
 const json = (status, body) => ({ ok: status < 400, status, json: async () => body })
 
