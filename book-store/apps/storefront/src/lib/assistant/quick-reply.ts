@@ -7,6 +7,7 @@ export type QuickReplySource = {
   products: HttpTypes.StoreProduct[]
   faq: FaqItem[]
   contact: { phone: string; email: string; fax: string }
+  accessibility: { name: string; phone: string; email: string }
 }
 
 type Message = { role: "user" | "assistant"; content: string }
@@ -39,6 +40,11 @@ const ORDER_KEYS = words("הזמנה הזמנתי")
 const ORDER_STATUS = words("מצב סטטוס לעקוב מעקב איפה היכן")
 const HOW = words("איך כיצד")
 const BUYING = words("מזמינים להזמין קונים לקנות לרכוש רוכשים")
+const ACCESSIBILITY = words("נגישות רכז רכזת אחראי אחראית מי שם")
+const ACCESSIBILITY_KEYS = words("רכז רכזת אחראי אחראית")
+const ACCOUNT = words("חשבון אזור אישי להירשם הרשמה להתחבר התחברות")
+const MUST = words("חייב חייבים חייבת חובה צריך צריכים")
+const PURPOSE = words("כדי לבצע הזמנה בשביל לפתוח ללא בלי")
 const IDENTITY = words("בוט רובוט מחשב אדם אנושי אמיתי בינה מלאכותית")
 
 /** One missing, extra, wrong or swapped letter. */
@@ -148,12 +154,18 @@ function answerAboutBook(
 
 function answerService(
   tokens: string[],
-  contact: QuickReplySource["contact"]
+  contact: QuickReplySource["contact"],
+  accessibility: QuickReplySource["accessibility"]
 ): string | null {
   const only = (...sets: ReadonlySet<string>[]) =>
     tokens.every((word) => has(FILLER, word) || sets.some((set) => has(set, word)))
   const any = (set: ReadonlySet<string>) => tokens.some((word) => has(set, word))
 
+  if (any(words("נגישות")) && any(ACCESSIBILITY_KEYS) && only(ACCESSIBILITY, PHONE, EMAIL, NUMBER))
+    return `רכז הנגישות הוא ${accessibility.name}. אפשר לפנות בטלפון ${accessibility.phone} או בדוא״ל ${accessibility.email}.`
+  if (any(ACCOUNT) && (any(MUST) || any(words("ללא בלי"))) && (any(BUYING) || any(words("הזמנה"))) &&
+    only(ACCOUNT, MUST, BUYING, PURPOSE))
+    return "אין צורך בחשבון כדי להזמין. אפשר להזמין כאורח, ובסיום ההזמנה אפשר לשמור את הפרטים לפעם הבאה. מי שרוצה יכול לפתוח חשבון ב[אזור האישי](/account)."
   if (any(PHONE) || any(EMAIL) || any(FAX)) {
     if (!only(PHONE, EMAIL, FAX, CONTACT, CONTACT_EXTRA, HOW)) return null
     const details = [
@@ -192,7 +204,7 @@ const WELCOMES = [
 
 export function getQuickReply(
   messages: readonly Message[],
-  { products, faq, contact }: QuickReplySource
+  { products, faq, contact, accessibility }: QuickReplySource
 ): string | null {
   const text = messages.at(-1)?.content || ""
   const all = tokenize(text)
@@ -214,7 +226,7 @@ export function getQuickReply(
   const greeted = all.slice(0, lead).some((word) => GREETING_KEYS.has(word))
   const answer =
     answerFromFaq(tokens, faq) ||
-    answerService(tokens, contact) ||
+    answerService(tokens, contact, accessibility) ||
     answerAboutBook(tokens, products, !earlier.length)
   if (!answer) return null
   return greeted && !earlier.length ? `שלום וברכה! ${answer}` : answer

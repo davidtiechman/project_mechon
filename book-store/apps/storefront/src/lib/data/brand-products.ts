@@ -1,18 +1,12 @@
 import "server-only"
 import { measurePerformance } from "@lib/observability/performance"
 
+import { brandProductTags } from "@lib/util/brand-tags"
 import { getCategoryByHandle } from "./categories"
 import { getInstituteProject } from "./institute-projects"
 import { getProductTagByValue } from "./product-tags"
 import { listProducts } from "./products"
 import type { ContentItem } from "./site-content"
-
-const brandProductTags: Record<string, string[]> = {
-  "חדשים": ["מוצר חדש"],
-  "ספרים חדשים": ["מוצר חדש"],
-  "נשים וילדים": ["נשים", "תלמידים"],
-  "מזכרות": ["מזכרת"],
-}
 
 /** Shared by brand pages and navigation so both use the same catalog membership. */
 export async function getBrandProducts(
