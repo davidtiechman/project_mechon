@@ -24,12 +24,14 @@ export type ContentAdvertisement = { id: string; title?: string; body?: string; 
 export type ContentItem = { id: string; title?: string; name?: string; slug?: string; excerpt?: string; short_description?: string; content?: string; status?: string; featured_image?: string; hero_image?: string; image_alt?: string; author?: string; published_at?: string; seo?: SeoFields; products?: Array<{ id: string; handle: string; title: string; thumbnail?: string }> }
 export type HomeSection = { id: string; type: string; active: boolean; title?: string; subtitle?: string; content?: string; data?: { button_text?: string; button_url?: string; desktop_image?: string } }
 export type HomeContent = { sections: HomeSection[]; articles: ContentItem[]; brands: ContentItem[]; banners: ContentBanner[] }
+export type FaqItem = { id: string; question: string; answer: string; group?: string | null }
 export type ActiveCatalog = { file_url: string; file_name: string; updated_at: string }
 
 export const getHomeContent = () => getContent<HomeContent>("/home")
 export const getBanners = async (placement: ContentBanner["placement"]) => (await getContent<{ items: ContentBanner[] }>(`/banners?placement=${placement}&limit=20`))?.items || []
 export const getAdvertisements = async () => (await getContent<{ items: ContentAdvertisement[] }>("/advertisements?limit=20"))?.items || []
 export const listContent = async (entity: "pages" | "brands" | "articles") => (await getContent<{ items: ContentItem[] }>(`/${entity}?limit=100`))?.items || []
+export const listFaq = async () => (await getContent<{ items: FaqItem[] }>("/faq?limit=100"))?.items || []
 export const getContentItem = async (entity: "pages" | "brands" | "articles", slug: string) => (await getContent<{ item: ContentItem }>(`/${entity}/${encodeURIComponent(slug)}`))?.item || null
 export async function getActiveCatalog(): Promise<ActiveCatalog | null> {
   return measurePerformance("catalog.total", async () => {

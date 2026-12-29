@@ -15,10 +15,13 @@
     "analyze": "ANALYZE=true next build"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@headlessui/react": "^2.2.0",
     "@medusajs/icons": "2.17.2",
     "@medusajs/js-sdk": "2.17.2",
     "@medusajs/ui-preset": "2.17.2",
+    "@opentelemetry/api": "1.9.1",
+    "@opentelemetry/sdk-trace-node": "2.9.0",
     "@radix-ui/react-accordion": "^1.2.3",
     "@stripe/react-stripe-js": "^5.3.0",
     "@stripe/stripe-js": "^8.2.0",
@@ -33,9 +36,7 @@
     "react-dom": "19.0.5",
     "server-only": "^0.0.1",
     "tailwindcss-radix": "^2.8.0",
-    "zod": "^4.2.0",
-    "@opentelemetry/api": "1.9.1",
-    "@opentelemetry/sdk-trace-node": "2.9.0"
+    "zod": "^4.2.0"
   },
   "devDependencies": {
     "@babel/core": "^7.17.5",
