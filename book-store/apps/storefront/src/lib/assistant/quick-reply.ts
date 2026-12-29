@@ -1,7 +1,7 @@
 import type { HttpTypes } from "@medusajs/types"
 import type { FaqItem } from "@lib/data/site-content"
 import { toPlainText, variantFacts } from "./knowledge"
-import { FILLER, QUESTION_WORDS, forms, sameWord, tokenize, words } from "./words"
+import { FILLER, QUESTION_WORDS, forms, sameSubject, sameWord, tokenize, words } from "./words"
 
 export type QuickReplySource = {
   products: HttpTypes.StoreProduct[]
@@ -19,22 +19,26 @@ type Message = { role: "user" | "assistant"; content: string }
  * question goes to Claude. When in doubt, add nothing here and let Claude answer.
  */
 
-const GREETING = words("שלום היי הי הלו אהלן בוקר ערב צהריים טוב טובים שלומך נשמע")
-const GREETING_KEYS = words("שלום היי הי הלו אהלן בוקר ערב צהריים שלומך נשמע")
+const GREETING = words("קורה שלום היי הי הלו אהלן בוקר ערב צהריים טוב טובים שלומך נשמע")
+const GREETING_KEYS = words("קורה שלום היי הי הלו אהלן בוקר ערב צהריים שלומך נשמע")
 const THANKS = words("תודה רבה המון מאוד תודות יישר כוח כח עזרת עזרה")
 const THANKS_KEYS = words("תודה תודות יישר")
 const PRICE = words("עולה עולים מחיר מחירו עלות")
 const STOCK = words("מלאי זמין זמינה קיים להשיג")
 
 const PHONE = words("טלפון טלפוני טלפן להתקשר")
+const NUMBER = words("מספר")
 const EMAIL = words("מייל אימייל דואל")
 const FAX = words("פקס")
 const CONTACT = words("קשר ליצור יוצרים התקשרות פרטי נציג אנושי לדבר לפנות שירות לקוחות")
 const CONTACT_KEYS = words("קשר התקשרות נציג לפנות")
 const CONTACT_EXTRA = words("מספר כתובת")
+const BOOKS = words("ספר ספרים")
 const ORDER = words("הזמנה הזמנתי שלי מצב סטטוס לבדוק לעקוב מעקב")
 const ORDER_KEYS = words("הזמנה הזמנתי")
 const ORDER_STATUS = words("מצב סטטוס לעקוב מעקב איפה היכן")
+const HOW = words("איך כיצד")
+const BUYING = words("מזמינים להזמין קונים לקנות לרכוש רוכשים")
 const IDENTITY = words("בוט רובוט מחשב אדם אנושי אמיתי בינה מלאכותית")
 
 /** One missing, extra, wrong or swapped letter. */
@@ -88,34 +92,54 @@ function answerFromFaq(tokens: string[], faq: FaqItem[]): string | null {
   return answer && !answer.includes("(לא צוין)") ? answer : null
 }
 
+const MAX_LISTED = 5
+
 function answerAboutBook(
   tokens: string[],
   products: HttpTypes.StoreProduct[],
   isFirstMessage: boolean
 ): string | null {
   const askedPrice = tokens.some((word) => has(PRICE, word))
-  const askedStock = tokens.some((word) => has(STOCK, word))
+  const asked = askedPrice || tokens.some((word) => has(STOCK, word) || word === "יש")
   // Later in a chat a bare title may answer a question, so Claude reads it in context.
-  if (!askedPrice && !askedStock && !isFirstMessage) return null
-  const titles = products.map((product) => ({ product, title: tokenize(product.title) }))
+  if (!asked && !isFirstMessage) return null
   const rest = tokens.filter(
     (word) =>
       !has(PRICE, word) && !has(STOCK, word) && !(askedPrice && word === "כמה")
   )
-  const matches = titles.filter(({ title }) => {
-    const named = rest.filter((word) => title.some((other) => sameWord(word, other)))
-    if (!rest.every((word) => named.includes(word) || has(FILLER, word))) return false
-    const covered = title.filter((word) => rest.some((other) => sameWord(word, other))).length
-    return covered === title.length || covered >= 2
+  const matches = products.flatMap((product) => {
+    const title = tokenize(product.title)
+    const named = rest.filter((word) => title.some((other) => sameSubject(word, other)))
+    // Words such as "ספר" can be in a title, but alone they do not name a book.
+    if (!named.some((word) => !has(FILLER, word))) return []
+    if (!rest.every((word) => named.includes(word) || has(FILLER, word))) return []
+    const covered = title.filter((word) => rest.some((other) => sameSubject(word, other))).length
+    return [{ product, full: covered === title.length }]
   })
-  if (matches.length !== 1) return null
+  // A complete title wins over longer titles that contain it.
+  const full = matches.filter((match) => match.full)
+  const chosen = (full.length ? full : matches).map(({ product }) => product)
+  if (!chosen.length || chosen.length > MAX_LISTED) return null
 
-  const { product } = matches[0]
-  const variants = (product.variants || []).map(variantFacts)
-  if (!variants.length || variants.length > 4 || variants.some(({ price }) => !price)) return null
-  const link = `[${product.title}](/products/${product.handle})`
-  const facts = ({ price, original, available }: (typeof variants)[number]) =>
+  const books = chosen.map((product) => ({
+    link: `[${product.title}](/products/${product.handle})`,
+    variants: (product.variants || []).map(variantFacts),
+  }))
+  if (books.some(({ variants }) =>
+    !variants.length || variants.length > 4 || variants.some(({ price }) => !price)
+  )) return null
+  const facts = ({ price, original, available }: ReturnType<typeof variantFacts>) =>
     `${price}${original ? ` (במקום ${original})` : ""}, ${available ? "זמין להזמנה" : "אזל כרגע מהמלאי"}`
+
+  if (books.length > 1)
+    return `יש לנו כמה אפשרויות:\n${books
+      .map(({ link, variants }) =>
+        `${link}: ${variants
+          .map((variant) => `${variants.length > 1 && variant.name ? `${variant.name} ` : ""}${facts(variant)}`)
+          .join("; ")}`
+      )
+      .join("\n")}`
+  const [{ link, variants }] = books
   if (variants.length === 1) return `המחיר של ${link}: ${facts(variants[0])}.`
   return `את ${link} אפשר למצוא בכמה מהדורות:\n${variants
     .map((variant) => `${variant.name || "מהדורה"}: ${facts(variant)}`)
@@ -129,10 +153,9 @@ function answerService(
   const only = (...sets: ReadonlySet<string>[]) =>
     tokens.every((word) => has(FILLER, word) || sets.some((set) => has(set, word)))
   const any = (set: ReadonlySet<string>) => tokens.some((word) => has(set, word))
-  const how = words("איך כיצד")
 
   if (any(PHONE) || any(EMAIL) || any(FAX)) {
-    if (!only(PHONE, EMAIL, FAX, CONTACT, CONTACT_EXTRA, how)) return null
+    if (!only(PHONE, EMAIL, FAX, CONTACT, CONTACT_EXTRA, HOW)) return null
     const details = [
       any(PHONE) ? `בטלפון ${contact.phone}` : "",
       any(EMAIL) ? `בדוא״ל ${contact.email}` : "",
@@ -140,10 +163,19 @@ function answerService(
     ].filter(Boolean)
     return `אפשר לפנות אלינו ${details.join(", ")}.`
   }
-  if (any(CONTACT_KEYS) && only(CONTACT, how))
+  // "What is your number?" without another subject means the phone.
+  if (any(NUMBER) && only(NUMBER))
+    return `אפשר לפנות אלינו בטלפון ${contact.phone}.`
+  if (any(CONTACT_KEYS) && only(CONTACT, HOW))
     return `אפשר להתקשר אלינו לטלפון ${contact.phone}, לכתוב אל ${contact.email} או למלא את [טופס הפנייה](/pages/contact).`
-  if (any(ORDER_KEYS) && any(ORDER_STATUS) && only(ORDER, ORDER_STATUS, how))
+  if (any(ORDER_KEYS) && any(ORDER_STATUS) && only(ORDER, ORDER_STATUS, HOW))
     return `אין לי גישה להזמנות, אבל בשירות הלקוחות ישמחו לבדוק: ${contact.phone}, או דרך [טופס הפנייה](/pages/contact).`
+  if (any(HOW) && any(BUYING) && only(HOW, BUYING))
+    return `בוחרים ספר ב[חנות](/store), מוסיפים אותו לסל וממשיכים לקופה. אם משהו לא ברור, אפשר להתקשר: ${contact.phone}.`
+  if (tokens.some((word) => ["איזה", "אילו"].includes(word)) && tokens.some((word) => has(BOOKS, word)) && only(words("איזה אילו")))
+    return "את כל הספרים והמחירים אפשר לראות ב[חנות](/store). אפשר גם לכתוב לי שם של ספר, ואומר מה המחיר ואם הוא במלאי."
+  if (tokens.includes("מי") && tokens.some((word) => word === "אתה" || word === "אהרן") && only(words("מי")))
+    return "אני אהרן הידען, העוזר האוטומטי של מכון מעשה רוקח. אפשר לשאול אותי על הספרים ועל החנות."
   if (any(IDENTITY) && only(IDENTITY))
     return "אני עוזר אוטומטי של המכון, לא אדם. אשמח לעזור בכל שאלה על הספרים ועל החנות."
   return null

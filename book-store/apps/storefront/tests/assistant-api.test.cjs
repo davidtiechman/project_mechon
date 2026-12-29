@@ -209,9 +209,9 @@ test('simple questions are answered from site data in many wordings', () => {
 
 test('anything not fully understood is left to Claude', () => {
   for (const question of [
-    'מה הטלפון של המחבר?', 'תוכלו להתקשר אלי?', 'כמה עולה?', 'כמה עולה סידור?', 'כמה עולה משלוח?', 'מה המחיר של הליכות שבת',
+    'מה הטלפון של המחבר?', 'תוכלו להתקשר אלי?', 'כמה עולה?', 'מה המספר של ההזמנה?', 'איזה ספר מתאים לילד?', 'איך מזמינים משלוח לחו"ל?', 'כמה עולה משלוח?', 'מה המחיר של הליכות שבת',
     'כמה עמודים יש בקינות?', 'יש הנחה על קינות?', 'מה ההבדל בין סידור עבודת השם לסידור לילדים', 'האם מותר לקרוא קינות בשבת?',
-    'לא תודה', 'תודה, אבל זה לא עוזר', 'אין איסוף עצמי?', 'איפה איסוף עצמי?', 'מה שעות הפעילות?', 'איך מזמינים?', 'כן', 'do you ship?', '???',
+    'לא תודה', 'תודה, אבל זה לא עוזר', 'אין איסוף עצמי?', 'איפה איסוף עצמי?', 'מה שעות הפעילות?', 'כן', 'do you ship?', '???',
   ]) assert.equal(reply(question), null, question)
 })
 
@@ -226,4 +226,23 @@ test('the route answers simple questions without a key or a model call', async (
   const { send, calls } = route({ env: {}, create: answer('x') })
   assert.match((await send(ask('מה הטלפון?'))).body.reply, /02-1/)
   assert.equal(calls.length, 0)
+})
+
+test('natural wordings from the live shop, with its real book names', () => {
+  const live = [
+    ['סידור עבודת השם', 'siddur', 60], ['סידור עבודת השם לשבת קודש', 'shabbat', 80], ['סידור לתלמידים - כריכה קשה', 'students', 55],
+    ['קינות עבודת השם - כריכה קשה', 'kinot', 36], ['זמירות עבודת השם', 'zmirot', 20], ['זמירות עבודת השם - כריכה רכה', 'zmirot-soft', 10],
+  ].map(([title, handle, amount]) => book({ title, handle, variants: [{ title: 'x', price: price(amount) }] }))
+  const say = (content) => quick.getQuickReply([{ role: 'user', content }], { products: live, faq: [], contact })
+  for (const question of ['מה מספר של מכון מעשה רוקח', 'מה המספר שלכם', 'תן לי את המספר']) assert.match(say(question) || 'null', /02-1/, question)
+  assert.match(say('כמה עולה סידור עבודת השם'), /^המחיר של \[סידור עבודת השם\]\(\/products\/siddur\): ₪60/)
+  assert.match(say('מה המחיר של קינות'), /\/products\/kinot\): ₪36/)
+  for (const question of ['כמה עולה הסידור', 'יש לכם סידורים?', 'כמה עולים הסידורים'])
+    assert.match(say(question) || 'null', /כמה אפשרויות:\n.*siddur\): ₪60.*\n.*shabbat\): ₪80.*\n.*students\): ₪55/, question)
+  assert.match(say('מי אתה?'), /אהרן הידען/)
+  assert.match(say('היי מה קורה'), /^שלום/)
+  assert.match(say('איך מזמינים?'), /\/store/)
+  assert.match(say('איזה ספרים יש לכם?'), /\/store/)
+  for (const question of ['מה ההבדל בין הסידורים', 'יש סידור באותיות גדולות?', 'יש לכם ספרים לילדים?', 'איפה אתם נמצאים', 'מה שעות הפתיחה', 'יש?', 'כמה עולה ספר'])
+    assert.equal(say(question), null, question)
 })
