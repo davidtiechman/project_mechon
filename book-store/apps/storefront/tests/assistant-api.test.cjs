@@ -311,3 +311,9 @@ test('earlier messages go to the model only when the question needs them', async
   await send({ messages: chat('האם יש ספר מתנה מיוחד לחתן ולכלה') })
   assert.equal(calls[0].messages.length, 1)
 })
+
+test('the provider and model are never named in what the assistant knows', () => {
+  const { base } = about('לאן עוברות השאלות')
+  assert.match(base, /ספק בינה מלאכותית חיצוני/)
+  assert.doesNotMatch(base + prompt.ASSISTANT_INSTRUCTIONS + prompt.REFUSAL_REPLY, /anthropic|claude|haiku|אנתרופיק|קלוד/i)
+})
