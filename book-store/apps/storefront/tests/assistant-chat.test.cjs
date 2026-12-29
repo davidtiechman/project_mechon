@@ -122,6 +122,13 @@ test('a future provider error is surfaced and releases the send lock', async () 
   assert.equal(h.render().messages.length, 2)
 })
 
+test('email addresses are separated from the punctuation around them', () => {
+  const { splitReply } = load('lib/reply.ts')
+  assert.deepEqual(JSON.parse(JSON.stringify(splitReply('בטלפון 02-1 או בדוא״ל 5386591@gmail.com.'))), [
+    { text: 'בטלפון 02-1 או בדוא״ל ' }, { text: '5386591@gmail.com', email: true }, { text: '.' },
+  ])
+})
+
 test('an instant answer waits briefly, and closing the chat ends the wait', async () => {
   const waits = []
   const globals = { fetch: async () => json(200, { reply: 'תשובה' }), Date: { now: () => 0 }, clearTimeout() {} }

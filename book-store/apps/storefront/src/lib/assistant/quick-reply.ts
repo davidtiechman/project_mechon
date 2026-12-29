@@ -161,7 +161,7 @@ function answerService(
       any(EMAIL) ? `בדוא״ל ${contact.email}` : "",
       any(FAX) ? `בפקס ${contact.fax}` : "",
     ].filter(Boolean)
-    return `אפשר לפנות אלינו ${details.join(", ")}.`
+    return `אפשר לפנות אלינו ${details.join(" או ")}.`
   }
   // "What is your number?" without another subject means the phone.
   if (any(NUMBER) && only(NUMBER))
