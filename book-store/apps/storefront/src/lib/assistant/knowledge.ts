@@ -106,7 +106,9 @@ function describeProduct(product: HttpTypes.StoreProduct): string {
 
 function listProduct(product: HttpTypes.StoreProduct, snippet: number): string {
   const variants = (product.variants || []).map(variantFacts)
-  const prices = Array.from(new Set(variants.map(({ price }) => price).filter(Boolean)))
+  const prices = Array.from(new Set(variants.flatMap(({ name, price }) =>
+    price ? [variants.length > 1 && name ? `${name} ${price}` : price] : []
+  )))
   return [
     `- ${product.title}`,
     `/products/${product.handle}`,
@@ -144,7 +146,7 @@ function buildBase(source: KnowledgeSource, paths: Set<string>): string {
   ]
   for (const page of source.pages) {
     if (!page.slug || !POLICY_SLUGS.includes(page.slug)) continue
-    const content = toPlainText(page.content, PAGE_LIMIT)
+    const content = fixPhones(toPlainText(page.content, PAGE_LIMIT), source)
     if (!content) continue
     paths.add(pagePath(page.slug))
     sections.push(`## עמוד: ${page.title}\nכתובת: ${pagePath(page.slug)}\n${content}`)
@@ -240,12 +242,47 @@ export function buildKnowledge(
   }
 }
 
-/** Keep links to pages that really exist; turn every other link into plain text. */
-export function cleanReply(reply: string, paths: ReadonlySet<string>): string {
-  return reply
-    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (link, label: string, path: string) =>
-      paths.has(path) ? link : label
+const PHONE_NUMBER = /(?<![\d-])(?:0\d{1,2}|1-?[78]00)[-\s]?\d{3}[-\s]?\d{3,4}(?![\d-])/g
+const digits = (text: string) => text.replace(/\D/g, "")
+
+/**
+ * Replace every phone number except the institute's own. Old CMS text can hold
+ * an outdated number, and a model can invent one; neither may reach a visitor.
+ */
+function fixPhones(text: string, source: Pick<KnowledgeSource, "contact" | "faq">): string {
+  const { phone, fax } = source.contact
+  const known = new Set([phone, fax].map(digits))
+  // Numbers the shop wrote in its own FAQ are intended for visitors.
+  for (const { answer } of source.faq)
+    for (const number of toPlainText(answer).match(PHONE_NUMBER) || []) known.add(digits(number))
+  return text.replace(PHONE_NUMBER, (number) => (known.has(digits(number)) ? number : phone))
+}
+
+const decoded = (path: string) => {
+  try {
+    return decodeURI(path)
+  } catch {
+    return path
+  }
+}
+
+/**
+ * Prepare a model reply for the chat, which shows text and [label](path) links.
+ * Links to pages that do not exist become plain text.
+ */
+export function cleanReply(
+  reply: string,
+  paths: ReadonlySet<string>,
+  source: Pick<KnowledgeSource, "contact" | "faq">
+): string {
+  const text = reply
+    .replace(/<a\b[^>]*?href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, "[$2]($1)")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (_link, label: string, path: string) =>
+      paths.has(decoded(path)) ? `[${label}](${decoded(path)})` : label
     )
     .replace(/\*\*([^*\n]+)\*\*/g, "$1")
     .trim()
+  return fixPhones(text, source)
 }

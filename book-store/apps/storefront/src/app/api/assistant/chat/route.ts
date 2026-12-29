@@ -117,7 +117,7 @@ export async function POST(request: NextRequest) {
     const text = response.content
       .flatMap((block) => (block.type === "text" ? [block.text] : []))
       .join("")
-    const reply = cleanReply(text, knowledge.paths)
+    const reply = cleanReply(text, knowledge.paths, source)
     if (!reply) throw new Error(`Empty reply (${response.stop_reason})`)
     return NextResponse.json({
       reply: response.stop_reason === "max_tokens" ? `${reply}…` : reply,

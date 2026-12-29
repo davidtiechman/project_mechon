@@ -39,6 +39,7 @@ test('every book is listed with price and address, and the asked one in full', (
     book({ handle: 'zmirot', title: 'זמירות', variants: [{ title: 'x', manage_inventory: true, inventory_quantity: 0, allow_backorder: true, price: price(5) }] }),
   ] })
   assert.match(base, /- סידור \| \/products\/siddur \| ₪36 \| נוסח ספרד/)
+  assert.match(about('x', { products: [shelf[0]] }).base, /\| קטן ₪36 \/ גדול ₪60 \|/)
   assert.match(base, /- קינות \| \/products\/kinot \| מחיר לא צוין \| אזל מהמלאי/)
   assert.match(base, /- זמירות \| \/products\/zmirot \| ₪5 \| נוסח/)
   assert.match(relevant, /### ספר: סידור[\s\S]* סוף\n- רגיל \| מחיר: ₪36 \| לפני הנחה: ₪40 \| זמין להזמנה/)
@@ -89,11 +90,25 @@ test('a follow-up question keeps the book linked in the last answer', () => {
   assert.match(relevant, /\/products\/b42\n/)
 })
 
-test('links to unknown pages become plain text', () => {
+test('replies become plain text with links to real pages only', () => {
+  const clean = (text, paths) => knowledge.cleanReply(text, new Set(paths), source())
+  assert.equal(clean(' **ראו** [א](/products/a) [ב](/products/b) [ג](https://evil.test) ', ['/products/a']), 'ראו [א](/products/a) ב ג')
   assert.equal(
-    knowledge.cleanReply(' **ראו** [א](/products/a) [ב](/products/b) [ג](https://evil.test) ', new Set(['/products/a'])),
-    'ראו [א](/products/a) ב ג'
+    clean('<p>מומלץ <a class="x" href="/products/סידור">סידור</a> או <a href="https://evil.test">אחר</a></p>', ['/products/סידור']),
+    'מומלץ [סידור](/products/סידור) או אחר'
   )
+  assert.equal(clean(`[א](${encodeURI('/products/סידור')})`, ['/products/סידור']), '[א](/products/סידור)')
+})
+
+test('only the real phone numbers reach the visitor', () => {
+  const real = { contact: { phone: '02-5386591', email: 'a@b.test', fax: '02-5386379' }, faq: [{ question: 'מוקד?', answer: '<p>1-800-123-456</p>' }] }
+  const clean = (text) => knowledge.cleanReply(text, new Set(), real)
+  for (const wrong of ['02-500-1500', '025001500', '050-1234567', '1-700-500-600'])
+    assert.equal(clean(`טלפון ${wrong}.`), 'טלפון 02-5386591.', wrong)
+  for (const right of ['טלפון 02-538-6591, פקס 02-5386379', 'מוקד 1-800-123-456', 'מיקוד 9447607, ח.פ. 514692946, ₪60.00', 'מסת״ב 978-965-0000-12-3'])
+    assert.equal(clean(right), right)
+  const { base } = about('שלום', { ...real, pages: [{ slug: 'contact', title: 'צור קשר', content: '<p>טלפון: 02-500-1500</p>' }] })
+  assert.doesNotMatch(base, /500-1500/)
 })
 
 test('usage limits reset by minute and by day', () => {
