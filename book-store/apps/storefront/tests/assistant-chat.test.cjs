@@ -124,9 +124,12 @@ test('a future provider error is surfaced and releases the send lock', async () 
 
 test('email addresses are separated from the punctuation around them', () => {
   const { splitReply } = load('lib/reply.ts')
-  assert.deepEqual(JSON.parse(JSON.stringify(splitReply('בטלפון 02-1 או בדוא״ל 5386591@gmail.com.'))), [
-    { text: 'בטלפון 02-1 או בדוא״ל ' }, { text: '5386591@gmail.com', email: true }, { text: '.' },
+  assert.deepEqual(JSON.parse(JSON.stringify(splitReply('בטלפון 02-5386591 או בדוא״ל 5386591@gmail.com.'))), [
+    { text: 'בטלפון ' }, { text: '02-5386591', phone: true }, { text: ' או בדוא״ל ' }, { text: '5386591@gmail.com', email: true }, { text: '.' },
   ])
+  for (const plain of ['בפקס 02-5386379', 'פקס: 02-5386379', 'מיקוד 9447607, ח.פ. 514692946, ₪60.00', '978-965-0000-12-3'])
+    assert.ok(splitReply(plain).every((part) => !part.phone), plain)
+  assert.equal(splitReply('פקס 02-5386379, טלפון 02-5386591').filter((part) => part.phone).length, 1)
 })
 
 test('an instant answer waits briefly, and closing the chat ends the wait', async () => {

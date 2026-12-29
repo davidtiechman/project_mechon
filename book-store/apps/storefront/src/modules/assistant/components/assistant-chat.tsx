@@ -134,7 +134,9 @@ export default function AssistantChat() {
                       <span dir="auto">
                         {message.role === "user" ? message.content : splitReply(message.content).map((part, index) => part.href ? (
                           <LocalizedClientLink key={index} href={part.href} onClick={() => setOpen(false)} className="font-semibold text-[#7b3f1f] underline underline-offset-4">{part.text}</LocalizedClientLink>
-                        ) : part.email ? <CopyableEmail key={index} email={part.text} /> : part.text)}
+                        ) : part.email ? <CopyableEmail key={index} email={part.text} /> : part.phone ? (
+                          <a key={index} href={`tel:${part.text.replace(/\D/g, "")}`} className="whitespace-nowrap font-semibold text-[#7b3f1f] underline underline-offset-4"><bdi>{part.text}</bdi></a>
+                        ) : part.text)}
                       </span>
                     </div>
                   </div>
