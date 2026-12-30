@@ -16,6 +16,7 @@ export type KnowledgeSource = {
   contact: { phone: string; email: string; fax: string }
   accessibility: { name: string; phone: string; email: string }
   hasCatalog: boolean
+  countries: string[]
 }
 
 type PhoneSource = Pick<KnowledgeSource, "contact" | "accessibility" | "faq">
@@ -165,7 +166,7 @@ function buildBase(source: KnowledgeSource, paths: Set<string>): string {
   const { contact, accessibility } = source
   const sections = [
     `## יצירת קשר\nטלפון: ${contact.phone}\nדוא״ל: ${contact.email}\nפקס: ${contact.fax}\nטופס פנייה: /pages/contact\nרכז הנגישות: ${accessibility.name}, טלפון ${accessibility.phone}, דוא״ל ${accessibility.email}`,
-    siteGuide(source.hasCatalog),
+    siteGuide(source.hasCatalog, source.countries),
   ]
   for (const page of source.pages) {
     if (!page.slug || !POLICY_SLUGS.includes(page.slug)) continue
@@ -305,6 +306,18 @@ const decoded = (path: string) => {
  * Prepare a model reply for the chat, which shows text and [label](path) links.
  * Links to pages that do not exist become plain text.
  */
+// A model sometimes writes a note to itself about "the user" before its answer.
+const INNER_NOTE = /^(?:המשתמש(?:ת)?|המבקר(?:ת)?|הלקוח(?:ה)?|הפונה|the user|the visitor)\s+(?:מבקש|שואל|רוצה|כתב|כותב|שאל|ביקש|מתייחס|מנסה|אומר|is |asks|wants|asked)/i
+
+function dropInnerNotes(text: string): string {
+  const paragraphs = text.split(/\n\s*\n/)
+  const answer = paragraphs.findIndex((paragraph) => !INNER_NOTE.test(paragraph.trim()))
+  // A note without an answer must not be shown either.
+  return answer < 0
+    ? "לא הבנתי בדיוק את הבקשה. אפשר לכתוב אותה שוב במילים אחרות?"
+    : paragraphs.slice(answer).join("\n\n")
+}
+
 export function cleanReply(
   reply: string,
   paths: ReadonlySet<string>,
@@ -319,5 +332,5 @@ export function cleanReply(
     )
     .replace(/\*\*([^*\n]+)\*\*/g, "$1")
     .trim()
-  return fixPhones(text, source)
+  return fixPhones(text && dropInnerNotes(text), source)
 }
